@@ -4,6 +4,22 @@ IPGuard watches your public IP address. When it changes (for example, your VPN d
 
 It runs on **macOS**, **Linux** and **Windows**, with the same logic on each.
 
+**Website:** https://mohamadgarmabi.github.io/IPGuard/
+
+## Download
+
+| Windows | macOS | Linux |
+|---|---|---|
+| [**IPGuard for Windows**](https://github.com/mohamadgarmabi/IPGuard/releases/latest/download/ipguard-windows-x64.zip)<br>Windows 10/11 · x64 · `.zip` | [**IPGuard for macOS**](https://github.com/mohamadgarmabi/IPGuard/releases/latest/download/ipguard-macos.zip)<br>macOS 15+ · Apple silicon · `.zip` | [**IPGuard for Linux**](https://github.com/mohamadgarmabi/IPGuard/releases/latest/download/ipguard-linux-x86_64.tar.gz)<br>x86_64 · nftables · `.tar.gz` |
+
+All versions: [Releases](https://github.com/mohamadgarmabi/IPGuard/releases)
+
+## Demo
+
+[![IPGuard demo: the IP changes, the blocked app is frozen and then closed](docs/demo.gif)](https://mohamadgarmabi.github.io/IPGuard/demo.mp4)
+
+*The public IP changes from Frankfurt to Amsterdam. IPGuard freezes the blocked app (the clock) at once, closes it 4 seconds later and blocks the chosen domains. Click for the full-quality video. The demo uses example IPs.*
+
 | | macOS | Linux | Windows |
 |---|---|---|---|
 | Code | [`macos/`](macos) (Swift / SwiftUI) | [`desktop/`](desktop) (Python) | [`desktop/`](desktop) (Python) |
@@ -28,11 +44,11 @@ It runs on **macOS**, **Linux** and **Windows**, with the same logic on each.
 
 ## Install
 
-Download a build from [Releases](../../releases) (or from the latest workflow run's artifacts), or run it from source.
+Use the download links above, or run IPGuard from source.
 
 ### Windows
 
-Run `IPGuard.exe` and accept the UAC prompt. The app needs administrator rights to change the firewall and hosts file and to freeze other apps.
+Unzip and run `IPGuard.exe`, then accept the UAC prompt. The app needs administrator rights to change the firewall and hosts file and to freeze other apps. The exe isn't code-signed: if SmartScreen warns you, click *More info → Run anyway*.
 
 From source:
 
@@ -58,6 +74,8 @@ On the first start, IPGuard asks for your password once (via pkexec). It install
 To use the prebuilt binary, extract `ipguard-linux-x86_64.tar.gz` and run `./ipguard/ipguard`.
 
 ### macOS
+
+The download isn't notarized: right-click `IPGuard.app` → *Open* the first time. To build it yourself:
 
 ```bash
 cd macos && ./build.sh --install

@@ -15,4 +15,9 @@ curl -sf -o /dev/null --max-time 6 https://1.0.0.1/cdn-cgi/trace
 $H clear
 fails grep -q IPGuard /etc/hosts
 curl -sf -o /dev/null --max-time 6 https://1.1.1.1/cdn-cgi/trace
+# DNS fallbacks used when a blocked domain is sinkholed in /etc/hosts
+python3 -c "
+from ipguard import net
+a = net._dns_query('example.com', 1, '1.1.1.1'); b = net._doh('example.com')
+print('udp dns:', a, 'doh:', b); assert a and b"
 echo "LINUX HELPER TEST PASSED"

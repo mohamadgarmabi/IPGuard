@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPGuard — freeze apps when your IP changes</title>
+<meta name="description" content="IPGuard watches your public IP. When your VPN drops or your country changes, it freezes the apps you chose, closes them, blocks domains and can lock down the network. macOS, Linux, Windows.">
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --text:#e6edf3; --dim:#8b949e; --green:#2ea043; --red:#f85149; --accent:#58a6ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,sans-serif; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .wrap { max-width:1040px; margin:0 auto; padding:0 20px; }
+  header { padding:64px 0 32px; text-align:center; }
+  .logo { width:72px; height:72px; }
+  h1 { font-size:44px; margin:12px 0 8px; letter-spacing:-.5px; }
+  .lead { font-size:20px; color:var(--dim); max-width:720px; margin:0 auto; }
+  .dl { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; margin:32px 0 10px; }
+  .btn { display:flex; flex-direction:column; align-items:center; min-width:210px; padding:14px 22px; border-radius:12px;
+         background:var(--card); border:1px solid var(--line); color:var(--text); font-weight:600; }
+  .btn small { color:var(--dim); font-weight:400; }
+  .btn:hover { border-color:var(--accent); text-decoration:none; }
+  .btn.primary { background:var(--green); border-color:var(--green); }
+  .btn.primary small { color:#d7f5dd; }
+  .meta { color:var(--dim); font-size:14px; text-align:center; }
+  video { width:100%; border-radius:12px; border:1px solid var(--line); margin:36px 0 8px; background:#000; }
+  h2 { font-size:28px; margin:56px 0 18px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
+  .card h3 { margin:0 0 6px; font-size:17px; }
+  .card p { margin:0; color:var(--dim); font-size:15px; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--dim); font-weight:600; }
+  code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:14px; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; overflow-x:auto; }
+  .steps li { margin-bottom:6px; }
+  footer { margin:64px 0 40px; color:var(--dim); font-size:14px; text-align:center; }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 3 58 12 56 36 32 61 8 36 6 12Z" fill="#2ea043"/><path d="M20 33l9 9 16-19" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <h1>IPGuard</h1>
+  <p class="lead">Your VPN drops, and your real IP is exposed before you notice. IPGuard notices first: it <b>freezes the apps you chose at once</b>, closes them, blocks domains and can cut the network, all in under a second.</p>
+
+  <div class="dl" id="dl">
+    <a class="btn" data-os="win" href="https://github.com/mohamadgarmabi/IPGuard/releases/latest/download/ipguard-windows-x64.zip">Download for Windows<small>Windows 10 / 11 · x64 · .zip</small></a>
+    <a class="btn" data-os="mac" href="https://github.com/mohamadgarmabi/IPGuard/releases/latest/download/ipguard-macos.zip">Download for macOS<small>macOS 15+ · Apple silicon · .zip</small></a>
+    <a class="btn" data-os="linux" href="https://github.com/mohamadgarmabi/IPGuard/releases/latest/download/ipguard-linux-x86_64.tar.gz">Download for Linux<small>x86_64 · nftables · .tar.gz</small></a>
+  </div>
+  <p class="meta"><a href="https://github.com/mohamadgarmabi/IPGuard/releases/latest">Release notes</a> · <a href="https://github.com/mohamadgarmabi/IPGuard">Source code</a> · <a href="https://github.com/mohamadgarmabi/IPGuard/releases">All versions</a></p>
+
+  <video src="demo.mp4" poster="frozen.png" controls muted loop playsinline preload="metadata"></video>
+  <p class="meta">The public IP changes from Frankfurt to Amsterdam, the blocked app is frozen, then closed 4 seconds later. The demo uses example IPs.</p>
+</header>
+
+<main class="wrap">
+  <h2>What it does</h2>
+  <div class="grid">
+    <div class="card"><h3>Watches your public IP</h3><p>Checks every few seconds and right away when the network changes. Every change is confirmed with a second, independent server before anything happens.</p></div>
+    <div class="card"><h3>Freezes, then closes</h3><p>Chosen apps are suspended the moment the IP or country changes, so they can't send another byte. Then they are closed after a delay you set.</p></div>
+    <div class="card"><h3>Blocks domains and APIs</h3><p>Block a domain, URL, IP or CIDR for every app on the system, either always or only after a change. It uses the hosts file plus the system firewall.</p></div>
+    <div class="card"><h3>Lockdown</h3><p>On a freeze, cut all internet except the LAN, your VPN tunnels and the addresses you whitelisted.</p></div>
+    <div class="card"><h3>Whitelist mode</h3><p>On a freeze, close every app that isn't marked White.</p></div>
+    <div class="card"><h3>Live connections</h3><p>See which app talks to which IP, country and provider. Right-click to block it.</p></div>
+  </div>
+
+  <h2>Install</h2>
+  <div class="grid">
+    <div class="card"><h3>Windows</h3><ol class="steps"><li>Unzip and run <code>IPGuard.exe</code>.</li><li>Accept the UAC prompt (it needs the firewall and hosts file).</li><li>If SmartScreen warns about an unknown publisher, click <i>More info → Run anyway</i>.</li></ol></div>
+    <div class="card"><h3>macOS</h3><ol class="steps"><li>Unzip and move <code>IPGuard.app</code> to Applications.</li><li>The app isn't notarized: right-click → <i>Open</i> the first time.</li><li>Enter your password once to install the firewall helper.</li></ol></div>
+    <div class="card"><h3>Linux</h3><pre>sudo apt install nftables
+tar xzf ipguard-linux-x86_64.tar.gz
+./ipguard/ipguard</pre><p>Enter your password once (pkexec) to install the helper.</p></div>
+  </div>
+
+  <h2>How it works on each system</h2>
+  <table>
+    <tr><th></th><th>macOS</th><th>Linux</th><th>Windows</th></tr>
+    <tr><td>Freeze apps</td><td>SIGSTOP → SIGKILL</td><td>SIGSTOP → SIGKILL</td><td>Suspend → Terminate</td></tr>
+    <tr><td>Block IPs</td><td>pf anchor</td><td>nftables <code>inet ipguard</code></td><td>Windows Firewall rules</td></tr>
+    <tr><td>Block domains</td><td>/etc/hosts</td><td>/etc/hosts</td><td>drivers\etc\hosts</td></tr>
+    <tr><td>Admin rights</td><td>Root helper + sudoers rule</td><td>Root helper + sudoers rule</td><td>Runs as administrator</td></tr>
+  </table>
+
+  <h2>Emergency undo</h2>
+  <p>If Lockdown leaves you without internet, this removes every rule IPGuard added:</p>
+  <pre># Linux / macOS
+sudo /usr/local/libexec/ipguard-helper clear
+
+# Windows (as administrator)
+IPGuard.exe --clear</pre>
+</main>
+
+<footer class="wrap">IPGuard · <a href="https://github.com/mohamadgarmabi/IPGuard">GitHub</a></footer>
+
+<script>
+  // Put the visitor's OS first and highlight it.
+  var ua = navigator.userAgent, os = /Windows/.test(ua) ? "win" : /Mac/.test(ua) ? "mac" : /Linux|X11/.test(ua) ? "linux" : "";
+  var b = os && document.querySelector('[data-os="' + os + '"]');
+  if (b) { b.classList.add("primary"); b.parentNode.insertBefore(b, b.parentNode.firstChild); }
+</script>
+</body>
+</html>

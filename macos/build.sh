@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds IPGuard.app and installs it to /Applications, enables start-at-login and launches it.
 set -euo pipefail
-if [ -d /Applications/Xcode.app ]; then export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; fi
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app ]; then export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; fi
 cd "$(dirname "$0")"
 APP=build/IPGuard.app
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

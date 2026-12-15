@@ -55,8 +55,10 @@ class Connection:
 # ---------------------------------------------------------------- processes
 
 def all_processes():
-    for p in psutil.process_iter(["pid", "name", "exe"]):
-        yield p
+    """Live processes (zombies are already dead and only wait for their parent)."""
+    for p in psutil.process_iter(["pid", "name", "exe", "status"]):
+        if p.info.get("status") != psutil.STATUS_ZOMBIE:
+            yield p
 
 
 def exe_of(p: psutil.Process) -> Optional[str]:

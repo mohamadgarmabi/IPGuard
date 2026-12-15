@@ -141,17 +141,98 @@ def is_private(ip: str) -> bool:
     return a.is_private or a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved
 
 
+def _dns_query(host: str, qtype: int, server: str, timeout: float = 2.0) -> List[str]:
+    """Minimal DNS client (A=1 / AAAA=28) over UDP. Asks a public resolver directly, so our own
+    /etc/hosts sinkhole entries can't hide a blocked domain's real addresses."""
+    import random
+    import struct
+    tid = random.randint(0, 0xFFFF)
+    q = struct.pack(">HHHHHH", tid, 0x0100, 1, 0, 0, 0)
+    for label in host.rstrip(".").split("."):
+        q += bytes([len(label)]) + label.encode("ascii")
+    q += b"\x00" + struct.pack(">HH", qtype, 1)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+    try:
+        s.sendto(q, (server, 53))
+        data, _ = s.recvfrom(4096)
+    except OSError:
+        return []
+    finally:
+        s.close()
+    if len(data) < 12 or struct.unpack(">H", data[:2])[0] != tid:
+        return []
+    an = struct.unpack(">H", data[6:8])[0]
+    i = 12
+    while i < len(data) and data[i] != 0:  # skip question name
+        i += data[i] + 1
+    i += 5
+    out = []
+    for _ in range(an):
+        if i >= len(data):
+            break
+        if data[i] & 0xC0 == 0xC0:
+            i += 2
+        else:
+            while i < len(data) and data[i] != 0:
+                i += data[i] + 1
+            i += 1
+        if i + 10 > len(data):
+            break
+        rtype, _, _, rdlen = struct.unpack(">HHIH", data[i:i + 10])
+        i += 10
+        rdata = data[i:i + rdlen]
+        i += rdlen
+        if rtype == 1 and rdlen == 4:
+            out.append(socket.inet_ntop(socket.AF_INET, rdata))
+        elif rtype == 28 and rdlen == 16:
+            out.append(socket.inet_ntop(socket.AF_INET6, rdata))
+    return out
+
+
+def _doh(host: str) -> List[str]:
+    """DNS-over-HTTPS (Cloudflare / Google JSON API): works where plain DNS to public servers is blocked."""
+    out: List[str] = []
+    for base in ("https://1.1.1.1/dns-query", "https://8.8.8.8/resolve"):
+        for qtype in ("A", "AAAA"):
+            try:
+                req = urllib.request.Request("%s?name=%s&type=%s" % (base, host, qtype),
+                                             headers={"Accept": "application/dns-json", "User-Agent": UA})
+                with _opener(True).open(req, timeout=4) as r:
+                    j = json.loads(r.read(65536).decode("utf-8", "replace"))
+            except Exception:
+                continue
+            for a in j.get("Answer") or []:
+                ip = str(a.get("data", ""))
+                if a.get("type") in (1, 28) and is_ip(ip) and ip not in out and not is_private(ip):
+                    out.append(ip)
+        if out:
+            break
+    return out
+
+
 def resolve(host: str) -> List[str]:
-    """DNS lookup (A + AAAA). Sink-hole answers from our own hosts entries are dropped."""
+    """DNS lookup (A + AAAA). Sink-hole answers from our own hosts entries are dropped; if nothing
+    real is left (the name is sinkholed), public resolvers are asked directly."""
+    out: List[str] = []
     try:
         infos = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
     except OSError:
-        return []
-    out: List[str] = []
+        infos = []
     for info in infos:
         s = info[4][0].split("%")[0]
         if s not in out and not is_private(s):
             out.append(s)
+    if not out and is_domain(host):
+        out = _doh(host)
+    if not out and is_domain(host):
+        for server in ("1.1.1.1", "8.8.8.8", "9.9.9.9"):
+            for qtype in (1, 28):
+                for ip in _dns_query(host, qtype, server):
+                    if ip not in out and not is_private(ip):
+                        out.append(ip)
+            if out:
+                break
     return out
 
 

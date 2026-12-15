@@ -144,7 +144,7 @@ class Guardian:
         self.online = True
         self.last_check = time.time()
         if self.current is None or self.current.ip != ip:
-            self.log("Public IP: %s %s" % (ip, net.flag(cc)))
+            self.log("Public IP: %s%s" % (ip, " (%s)" % cc if cc else ""))
             info = copy.copy(self.geo_cache.get(ip)) or net.IPInfo(ip)
             if info.countryCode is None:
                 info.countryCode = cc
@@ -170,7 +170,7 @@ class Guardian:
         if self.config.frozen:
             return
         what = ("IP changed to %s" % ip) if self.config.trigger == "ipChange" else ("Country changed to %s" % (cc or "?"))
-        self.freeze("%s %s" % (what, net.flag(cc)))
+        self.freeze("%s%s" % (what, " (%s)" % cc if cc and self.config.trigger == "ipChange" else ""))
 
     def _violates(self, ip: str, cc: Optional[str]) -> bool:
         cfg = self.config
@@ -355,9 +355,16 @@ class Guardian:
                 if self._stop.is_set():
                     return
                 resolve, self._fw_pending = self._fw_pending, None
-            # Fast pass with cached IPs first so a freeze is enforced at once.
-            for r in ([False, True] if resolve else [False]):
+            # Fast pass with cached IPs first so a freeze is enforced at once, unless an active
+            # domain has never been resolved: then resolve first, before its hosts entry exists.
+            passes = [False]
+            if resolve:
+                passes = [True] if self._has_unresolved() else [False, True]
+            for r in passes:
                 self._apply_once(r)
+
+    def _has_unresolved(self) -> bool:
+        return any(not r.resolved and not net.is_ip_or_cidr(r.host) for r in self.config.domainRules)
 
     def _apply_once(self, resolve: bool) -> None:
         cfg = copy.deepcopy(self.config)
