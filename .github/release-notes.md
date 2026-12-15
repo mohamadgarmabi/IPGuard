@@ -1,4 +1,4 @@
-## IPGuard 1.1.0
+## IPGuard 1.0.1
 
 IPGuard watches your public IP. When it changes (for example, your VPN drops) or moves to another country, it pauses the apps you chose, closes them a few seconds later, blocks websites for the whole system and can cut off the internet.
 
@@ -10,7 +10,7 @@ IPGuard watches your public IP. When it changes (for example, your VPN drops) or
 | **macOS** 15+ (Apple silicon) | `ipguard-macos.zip` | Not notarized: right-click → *Open* the first time. |
 | **Linux** x86_64 | `ipguard-linux-x86_64.tar.gz` | Needs `nftables`. Extract and run `./ipguard/ipguard`. |
 
-### New in 1.1.0
+### New in 1.0.1
 
 - **New design for Windows and Linux**, made to be easy for everyone: a clear home screen ("You're protected" / "Apps paused for your safety"), big buttons, plain words, a short welcome guide, light/dark theme and three text sizes
 - **macOS build** is now part of the release
