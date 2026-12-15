@@ -1,0 +1,87 @@
+name: Test & build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables
+      - run: python3 -m py_compile ipguard/*.py run.py
+      - run: sudo bash tests/linux_helper_test.sh
+
+  test-windows:
+    runs-on: windows-latest
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - run: python tests/windows_smoke.py
+
+  build:
+    needs: [test-linux, test-windows]
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: ipguard-linux-x86_64
+            flags: >-
+              --hidden-import pystray._xorg --hidden-import pystray._appindicator
+              --hidden-import PIL._tkinter_finder --add-data linux:linux
+          - os: windows-latest
+            name: ipguard-windows-x64
+            flags: --windowed --uac-admin
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { working-directory: desktop, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-tk
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --onefile --name ipguard ${{ matrix.flags }} run.py
+      - if: runner.os == 'Linux'
+        run: |
+          mkdir -p pkg/ipguard && cp dist/ipguard linux/ipguard-helper linux/install-helper.sh linux/uninstall.sh linux/ipguard.desktop pkg/ipguard/
+          tar -C pkg -czf ${{ matrix.name }}.tar.gz ipguard
+      - if: runner.os == 'Windows'
+        run: cp dist/ipguard.exe IPGuard.exe && 7z a ${{ matrix.name }}.zip IPGuard.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: desktop/${{ matrix.name }}.*
+
+  build-macos:
+    runs-on: macos-15
+    defaults: { run: { working-directory: macos } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh
+      - run: cd build && ditto -c -k --keepParent IPGuard.app ../ipguard-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipguard-macos
+          path: macos/ipguard-macos.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with: { files: out/* }

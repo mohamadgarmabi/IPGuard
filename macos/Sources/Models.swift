@@ -1,0 +1,132 @@
+import Foundation
+
+enum AppPolicy: String, Codable, CaseIterable, Identifiable {
+    case allow, neutral, blockOnChange, alwaysBlock
+    var id: String { rawValue }
+    var short: String {
+        switch self {
+        case .allow: return "White"
+        case .neutral: return "—"
+        case .blockOnChange: return "Block on IP change"
+        case .alwaysBlock: return "Always block"
+        }
+    }
+}
+
+enum DomainPolicy: String, Codable, CaseIterable, Identifiable {
+    case allow, blockOnChange, alwaysBlock
+    var id: String { rawValue }
+    var short: String {
+        switch self {
+        case .allow: return "White"
+        case .blockOnChange: return "Block on IP change"
+        case .alwaysBlock: return "Always block"
+        }
+    }
+}
+
+enum TriggerMode: String, Codable, CaseIterable, Identifiable {
+    case ipChange, countryChange
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .ipChange: return "Any public IP change"
+        case .countryChange: return "Country change only"
+        }
+    }
+}
+
+struct AppRule: Codable, Identifiable, Hashable {
+    var path: String
+    var name: String
+    var bundleID: String?
+    var policy: AppPolicy
+    var id: String { path }
+}
+
+struct DomainRule: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var host: String
+    var policy: DomainPolicy
+    var resolved: [String] = []
+}
+
+struct LogEvent: Identifiable, Hashable {
+    let id = UUID()
+    let date = Date()
+    let text: String
+    let important: Bool
+}
+
+struct Config: Codable {
+    var enabled = true
+    var appRules: [AppRule] = []
+    var domainRules: [DomainRule] = []
+    var trigger: TriggerMode = .ipChange
+    var trustedIPs: [String] = []
+    var trustedCountries: [String] = []
+    var frozen = false
+    var frozenReason = ""
+    var frozenAt: Date? = nil
+    var killDelay: Double = 3
+    var pollInterval: Double = 3
+    var forceKill = true
+    var whitelistMode = false
+    var lockdownOnFreeze = false
+    var allowVPNInterfaces = true
+    var freezeWhenOffline = false
+    var useSystemProxy = true
+    var showIPInMenuBar = false
+    var helperPrompted = false
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Config()
+        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T {
+            (try? c.decodeIfPresent(T.self, forKey: k)) ?? def
+        }
+        enabled = v(.enabled, d.enabled)
+        appRules = v(.appRules, d.appRules)
+        domainRules = v(.domainRules, d.domainRules)
+        trigger = v(.trigger, d.trigger)
+        trustedIPs = v(.trustedIPs, d.trustedIPs)
+        trustedCountries = v(.trustedCountries, d.trustedCountries)
+        frozen = v(.frozen, d.frozen)
+        frozenReason = v(.frozenReason, d.frozenReason)
+        frozenAt = try? c.decodeIfPresent(Date.self, forKey: .frozenAt)
+        killDelay = v(.killDelay, d.killDelay)
+        pollInterval = v(.pollInterval, d.pollInterval)
+        forceKill = v(.forceKill, d.forceKill)
+        whitelistMode = v(.whitelistMode, d.whitelistMode)
+        lockdownOnFreeze = v(.lockdownOnFreeze, d.lockdownOnFreeze)
+        allowVPNInterfaces = v(.allowVPNInterfaces, d.allowVPNInterfaces)
+        freezeWhenOffline = v(.freezeWhenOffline, d.freezeWhenOffline)
+        useSystemProxy = v(.useSystemProxy, d.useSystemProxy)
+        showIPInMenuBar = v(.showIPInMenuBar, d.showIPInMenuBar)
+        helperPrompted = v(.helperPrompted, d.helperPrompted)
+    }
+}
+
+enum Store {
+    static var dir: URL {
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("IPGuard", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    static var file: URL { dir.appendingPathComponent("config.json") }
+
+    static func load() -> Config {
+        guard let data = try? Data(contentsOf: file),
+              let cfg = try? JSONDecoder().decode(Config.self, from: data) else { return Config() }
+        return cfg
+    }
+
+    static func save(_ cfg: Config) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? enc.encode(cfg) { try? data.write(to: file, options: .atomic) }
+    }
+}

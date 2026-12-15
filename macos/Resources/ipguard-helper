@@ -1,0 +1,88 @@
+#!/bin/bash
+# IPGuard root helper. Installed root-owned at /usr/local/libexec/ipguard-helper and
+# callable by the user through sudoers. Validates every argument before touching pf or /etc/hosts.
+set -euo pipefail
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+ANCHOR="com.apple/ipguard"
+HOSTS=/etc/hosts
+BEGIN="# >>> IPGuard >>>"
+END="# <<< IPGuard <<<"
+IPRE='^[0-9a-fA-F:.]+(/[0-9]{1,3})?$'
+DOMRE='^[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)+$'
+
+write_hosts() {
+  local tmp; tmp=$(mktemp)
+  awk -v b="$BEGIN" -v e="$END" '$0==b{s=1;next} $0==e{s=0;next} !s' "$HOSTS" > "$tmp"
+  if [ $# -gt 0 ]; then
+    { echo "$BEGIN"; for d in "$@"; do echo "0.0.0.0 $d"; echo ":: $d"; done; echo "$END"; } >> "$tmp"
+  fi
+  if ! cmp -s "$tmp" "$HOSTS"; then
+    cat "$tmp" > "$HOSTS"
+    dscacheutil -flushcache 2>/dev/null || true
+    killall -HUP mDNSResponder 2>/dev/null || true
+  fi
+  rm -f "$tmp"
+}
+
+list() { local out="" x; for x in "$@"; do out+="${out:+, }$x"; done; echo "$out"; }
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  ping) echo ok ;;
+  clear)
+    pfctl -a "$ANCHOR" -F all >/dev/null 2>&1 || true
+    write_hosts
+    echo cleared ;;
+  status)
+    pfctl -s info 2>/dev/null | head -1 || true
+    pfctl -a "$ANCHOR" -s rules 2>/dev/null || true ;;
+  apply)
+    lockdown=0; vpn=1; mode=""; block=(); allow=(); hosts=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --lockdown) lockdown="$2"; shift 2; continue ;;
+        --vpn) vpn="$2"; shift 2; continue ;;
+        --block|--allow|--hosts) mode="$1"; shift; continue ;;
+      esac
+      v="$1"; shift
+      case "$mode" in
+        --block) [[ $v =~ $IPRE ]] || { echo "bad ip: $v" >&2; exit 2; }; block+=("$v") ;;
+        --allow) [[ $v =~ $IPRE ]] || { echo "bad ip: $v" >&2; exit 2; }; allow+=("$v") ;;
+        --hosts) [[ $v =~ $DOMRE ]] || { echo "bad domain: $v" >&2; exit 2; }; hosts+=("$v") ;;
+        *) echo "unexpected: $v" >&2; exit 2 ;;
+      esac
+    done
+    [[ $lockdown =~ ^[01]$ && $vpn =~ ^[01]$ ]] || { echo "bad flags" >&2; exit 2; }
+
+    rules=""
+    if [ ${#block[@]} -gt 0 ]; then
+      rules+="table <ipg_block> persist { $(list "${block[@]}") }"$'\n'
+      rules+="block drop out quick to <ipg_block>"$'\n'
+      rules+="block drop in quick from <ipg_block>"$'\n'
+    fi
+    if [ "$lockdown" = 1 ]; then
+      rules+="pass out quick on lo0 all"$'\n'
+      if [ "$vpn" = 1 ]; then
+        for i in $(ifconfig -l); do
+          case "$i" in utun*|ipsec*|ppp*|tun*|tap*|wg*) rules+="pass out quick on $i all"$'\n' ;; esac
+        done
+      fi
+      if [ ${#allow[@]} -gt 0 ]; then
+        rules+="table <ipg_allow> persist { $(list "${allow[@]}") }"$'\n'
+        rules+="pass out quick to <ipg_allow>"$'\n'
+      fi
+      rules+="pass out quick proto udp from any port 68 to any port 67"$'\n'
+      rules+="pass out quick to { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255, fe80::/10, fc00::/7, ff00::/8 }"$'\n'
+      rules+="block drop out quick all"$'\n'
+    fi
+
+    if [ -n "$rules" ]; then
+      printf '%s' "$rules" | pfctl -a "$ANCHOR" -f - 2>&1 | grep -v -e ALTQ -e 'Use of -f option' -e 'present in the main ruleset' -e 'See /etc/pf.conf' -e '^$' >&2 || true
+      pfctl -e >/dev/null 2>&1 || true
+    else
+      pfctl -a "$ANCHOR" -F all >/dev/null 2>&1 || true
+    fi
+    write_hosts ${hosts[@]+"${hosts[@]}"}
+    echo "applied block=${#block[@]} allow=${#allow[@]} hosts=${#hosts[@]} lockdown=$lockdown" ;;
+  *) echo "usage: ipguard-helper ping|clear|status|apply ..." >&2; exit 2 ;;
+esac

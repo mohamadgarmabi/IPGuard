@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=IPGuard
+Comment=Freeze apps and block domains when your public IP changes
+Exec=ipguard
+Icon=security-high
+Terminal=false
+Categories=Network;Security;
