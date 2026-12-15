@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #070b14;
+  --color-ink-2: #0c1322;
+  --color-line: rgb(255 255 255 / 0.09);
+  --color-card: rgb(255 255 255 / 0.04);
+  --color-dim: #94a3b8;
+  --color-ice: #7dd3fc;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+  body { @apply bg-ink text-slate-100 antialiased; font-size: 17px; line-height: 1.6; }
+  a { @apply text-sky-300 hover:underline; }
+  code { @apply font-mono text-[0.85em]; }
+}
