@@ -276,7 +276,8 @@ IPGuard.exe --clear`}
 
 export function Footer({ stats }: { stats: RepoStats | null }) {
   return (
-    <footer className="mx-auto mt-28 mb-12 flex max-w-6xl flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 px-5 text-sm text-dim">
+    <footer className="mx-auto mt-28 mb-12 max-w-6xl px-5 text-sm text-dim">
+      <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5">
       <span>IPGuard · free and open source</span>
       <span aria-hidden="true">·</span>
       <a href={REPO_URL}>GitHub</a>
@@ -288,6 +289,11 @@ export function Footer({ stats }: { stats: RepoStats | null }) {
           </span>
         </>
       )}
+      </div>
+      <p className="mt-3 text-center text-xs text-slate-500">
+        Earth textures by <a href="https://www.solarsystemscope.com/textures/">Solar System Scope</a>, licensed{" "}
+        <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+      </p>
     </footer>
   );
 }
