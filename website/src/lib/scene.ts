@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
+import { createEarth } from "./earth";
 import { AWAY, HOME, KILL_DELAY, type Phase } from "./story";
 
 export type { Phase };
@@ -157,7 +158,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
   });
 
   // ---------- the Earth, with your IP address at its real place on the map
-  const R = 1.6;
+  const R = 1.9;
   const DEG = Math.PI / 180;
   const globe = new THREE.Group();          // position on screen
   globe.position.set(-7.4, 0.6, -2.5);
@@ -168,51 +169,9 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
   const earth = new THREE.Group();          // the planet and its pins
   globe.add(facing); facing.add(tilt); tilt.add(earth);
 
-  const loader = new THREE.TextureLoader();
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  const tex = (file: string, color = true) => {
-    const t = loader.load(`${import.meta.env.BASE_URL}textures/earth/${file}`);
-    if (color) t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = maxAniso;
-    return t;
-  };
-
-  // Day map, oceans that shine, relief, and city lights that only show on the night side.
-  const sunDir = { value: new THREE.Vector3() };
-  const earthMat = new THREE.MeshPhongMaterial({
-    map: tex("earth_atmos_2048.jpg"),
-    specularMap: tex("earth_specular_2048.jpg", false),
-    specular: new THREE.Color(0x4a5a70),
-    shininess: 22,
-    normalMap: tex("earth_normal_2048.jpg", false),
-    normalScale: new THREE.Vector2(0.85, -0.85),
-    emissiveMap: tex("earth_lights_2048.png"),
-    emissive: new THREE.Color(0xffc477),
-    emissiveIntensity: 1.4,
-  });
-  earthMat.onBeforeCompile = (sh) => {
-    sh.uniforms.uSunDir = sunDir;
-    sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform vec3 uSunDir;")
-      .replace("#include <emissivemap_fragment>",
-        "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= smoothstep(0.12, -0.25, dot(normal, uSunDir));");
-  };
-  earth.add(new THREE.Mesh(new THREE.SphereGeometry(R, 96, 64), earthMat));
-
-  const clouds = new THREE.Mesh(new THREE.SphereGeometry(R * 1.012, 96, 64),
-    new THREE.MeshLambertMaterial({ map: tex("earth_clouds_1024.png"), transparent: true, opacity: 0.85, depthWrite: false }));
-  earth.add(clouds);
-
-  // Atmosphere: a soft rim of light that turns red when the connection changes.
-  const atmoColor = { value: new THREE.Color(0x4aa8ff) };
-  const atmosphere = new THREE.Mesh(new THREE.SphereGeometry(R * 1.1, 64, 48), new THREE.ShaderMaterial({
-    uniforms: { uColor: atmoColor },
-    vertexShader: "varying vec3 vN; void main() { vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-    // Brightest at the planet's edge, fading to nothing at the outside of the shell.
-    fragmentShader: "uniform vec3 uColor; varying vec3 vN; void main() { float i = pow(smoothstep(0.0, 0.5, -vN.z), 2.2) * 0.75; gl_FragColor = vec4(uColor * i, 1.0); }",
-    side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
-  }));
-  globe.add(atmosphere);
+  const planet = createEarth(renderer, R);
+  earth.add(planet.planet);
+  globe.add(planet.halo);
 
   // Latitude/longitude → a point on the sphere, matching how the map wraps around it.
   function onEarth(lat: number, lon: number, r: number) {
@@ -265,7 +224,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
   const lblCanvas = document.createElement("canvas"); lblCanvas.width = 512; lblCanvas.height = 128;
   const lblTex = new THREE.CanvasTexture(lblCanvas); lblTex.colorSpace = THREE.SRGBColorSpace;
   const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: lblTex, transparent: true, depthWrite: false }));
-  label.scale.set(3.2, 0.8, 1); label.position.set(0, -R - 0.75, 0); globe.add(label);
+  label.scale.set(3.2, 0.8, 1); label.position.set(0, -R - 0.6, 0); globe.add(label);
   function drawLabel(city: string, ip: string, ok: boolean) {
     const x = lblCanvas.getContext("2d")!;
     x.clearRect(0, 0, 512, 128);
@@ -302,7 +261,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
   }
 
   const gw = new THREE.Vector3();
-  const atmoBlue = new THREE.Color(0x4aa8ff);
+  const camX = new THREE.Vector3(), camY = new THREE.Vector3(), camZ = new THREE.Vector3(), sunW = new THREE.Vector3();
   const ease = (a: number) => (a < 0 ? 0 : a > 1 ? 1 : a * a * (3 - 2 * a));
   const tmp = new THREE.Color();
 
@@ -330,9 +289,10 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
     const camYaw = Math.atan2(camera.position.x - gw.x, camera.position.z - gw.z);
     facing.rotation.y = camYaw;
     earth.rotation.y = -centreYaw + Math.sin(time * 0.18) * 0.35;
-    clouds.rotation.y += dt * 0.012;
-    sunDir.value.copy(key.position).normalize().transformDirection(camera.matrixWorldInverse);
-    atmoColor.value.lerp(alert ? C.red : atmoBlue, 0.06);
+    // The sun sits to the upper right of the camera, so the terminator and city lights stay in view.
+    camera.matrixWorld.extractBasis(camX, camY, camZ);
+    sunW.set(0, 0, 0).addScaledVector(camX, 0.85).addScaledVector(camY, 0.3).addScaledVector(camZ, 0.42).normalize();
+    planet.update(sunW, alert ? 1 : 0, dt);
 
     // IP markers: the current address is bright and pulsing, the old one fades.
     const onAway = p !== "watch";
