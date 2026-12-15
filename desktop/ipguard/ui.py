@@ -128,8 +128,10 @@ class App:
 
         self.root = ctk.CTk(fg_color=BG)
         self.root.title("IPGuard")
-        self.root.geometry("1080x720")
-        self.root.minsize(900, 600)
+        sw_, sh_ = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        w_, h_ = min(1080, sw_ - 60), min(720, sh_ - 100)   # fits small/old laptop screens too
+        self.root.geometry("%dx%d+%d+%d" % (w_, h_, max(0, (sw_ - w_) // 2), max(0, (sh_ - h_) // 3)))
+        self.root.minsize(min(820, w_), min(560, h_))
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         try:
             from PIL import ImageTk
@@ -440,7 +442,7 @@ def segmented(parent, values, tint="pick", height=38, **kw):
 
 def switch(parent, variable, command=None, **kw):
     return ctk.CTkSwitch(parent, text="", variable=variable, command=command, switch_width=54, switch_height=28,
-                         width=64, progress_color=GREEN, fg_color=("#D1D5DB", "#4B5563"),
+                         width=64, progress_color=GREEN, fg_color=("#9CA3AF", "#4B5563"),
                          button_color=("#FFFFFF", "#F9FAFB"), button_hover_color=("#F3F4F6", "#E5E7EB"), **kw)
 
 
