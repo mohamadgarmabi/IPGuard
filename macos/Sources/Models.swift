@@ -112,7 +112,7 @@ struct Config: Codable {
 enum Store {
     static var dir: URL {
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("IPGuard", isDirectory: true)
+            .appendingPathComponent(Demo.isOn ? "IPGuard-Demo" : "IPGuard", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }

@@ -170,19 +170,28 @@ enum Page: String, CaseIterable, Identifiable {
     }
 }
 
+final class DashboardNav: ObservableObject {
+    static let shared = DashboardNav()
+    @Published var section: Page? = .status
+}
+
 struct Dashboard: View {
     @EnvironmentObject var g: Guardian
-    @State private var section: Page? = .status
+    #if DEMO
+    @ObservedObject private var nav = DashboardNav.shared   // driven by the demo script
+    #else
+    @StateObject private var nav = DashboardNav()
+    #endif
 
     var body: some View {
         NavigationSplitView {
-            List(Page.allCases, selection: $section) { s in
+            List(Page.allCases, selection: $nav.section) { s in
                 Label(s.rawValue, systemImage: s.icon).tag(s)
             }
             .navigationSplitViewColumnWidth(190)
         } detail: {
             Group {
-                switch section ?? .status {
+                switch nav.section ?? .status {
                 case .status: StatusView()
                 case .apps: AppsView()
                 case .domains: DomainsView()

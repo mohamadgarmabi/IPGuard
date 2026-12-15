@@ -39,7 +39,7 @@ final class Guardian: ObservableObject {
     // MARK: lifecycle
 
     func start() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        if !Demo.isOn { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
         log("IPGuard started")
         if config.frozen { log("Still FROZEN from previous session: \(config.frozenReason)", important: true) }
 
@@ -210,6 +210,12 @@ final class Guardian: ObservableObject {
             paths.append(r.path)
             let real = URL(fileURLWithPath: r.path).resolvingSymlinksInPath().path
             if real != r.path { paths.append(real) }
+            // resolvingSymlinksInPath drops "/private", but the kernel reports /private/var/...: use realpath too.
+            if let rp = realpath(r.path, nil) {
+                let k = String(cString: rp)
+                free(rp)
+                if !paths.contains(k) { paths.append(k) }
+            }
             if let b = r.bundleID { ids.insert(b) }
         }
         let allowed = Set(config.appRules.filter { $0.policy == .allow }.map(\.path))
@@ -360,6 +366,7 @@ final class Guardian: ObservableObject {
     }
 
     func notify(_ title: String, _ body: String) {
+        if Demo.isOn { return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body

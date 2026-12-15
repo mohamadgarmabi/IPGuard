@@ -30,6 +30,9 @@ enum Helper {
 
     @discardableResult
     static func run(_ args: [String]) -> (code: Int32, out: String) {
+        #if DEMO
+        return (0, "demo: firewall not touched")
+        #endif
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
         p.arguments = ["-n", path] + args
@@ -43,7 +46,8 @@ enum Helper {
     }
 
     static func ping() -> Bool {
-        FileManager.default.fileExists(atPath: path) && run(["ping"]).code == 0
+        if Demo.isOn { return true }
+        return FileManager.default.fileExists(atPath: path) && run(["ping"]).code == 0
     }
 
     /// Asks for the admin password once and installs the helper + sudoers rule.
@@ -148,8 +152,9 @@ struct AppEntry: Identifiable, Hashable {
 enum AppCatalog {
     static func scan(extra: [AppRule]) -> [AppEntry] {
         let fm = FileManager.default
-        let dirs = ["/Applications", "/Applications/Utilities", "/System/Applications",
-                    "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+        let dirs = Demo.isOn ? ["/System/Applications", Demo.appsDir]
+            : ["/Applications", "/Applications/Utilities", "/System/Applications",
+               "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
         let me = Bundle.main.bundlePath
         var seen = Set<String>()
         var out = [AppEntry]()
@@ -175,7 +180,7 @@ enum AppCatalog {
                 }
             }
         }
-        for app in NSWorkspace.shared.runningApplications where app.activationPolicy != .prohibited {
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy != .prohibited && !Demo.isOn {
             if let u = app.bundleURL, !(app.bundleIdentifier.map { b in out.contains { $0.bundleID == b } } ?? false) {
                 add(u.path, name: app.localizedName, bundleID: app.bundleIdentifier)
             }
@@ -199,6 +204,9 @@ struct Connection: Identifiable, Hashable {
 enum Connections {
     /// Uses lsof (no root needed for your own processes).
     static func list() -> [Connection] {
+        #if DEMO
+        return Demo.connections()
+        #endif
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         p.arguments = ["-nP", "+c", "0", "-i", "-F", "pcPnT"]

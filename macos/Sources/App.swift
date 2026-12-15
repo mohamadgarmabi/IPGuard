@@ -3,6 +3,11 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEMO
+        DemoDirector.shared.prepare()
+        Task { @MainActor in Guardian.shared.start(); DemoDirector.shared.run() }
+        return
+        #endif
         let me = ProcessInfo.processInfo.processIdentifier
         if let id = Bundle.main.bundleIdentifier,
            NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != me }) {

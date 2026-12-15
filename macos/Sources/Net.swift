@@ -46,6 +46,9 @@ enum Net {
 
     /// Returns the public IP (and the country when the endpoint reports it).
     static func fetchPublicIP(useProxy: Bool, startAt: Int = 0) async -> (ip: String, cc: String?, endpoint: Int)? {
+        #if DEMO
+        return Demo.publicIP()
+        #endif
         let s = session(timeout: 3.5, useProxy: useProxy)
         defer { s.invalidateAndCancel() }
         for k in 0..<endpoints.count {
@@ -70,6 +73,9 @@ enum Net {
     }
 
     static func geo(_ ip: String, useProxy: Bool = true) async -> IPInfo? {
+        #if DEMO
+        if let fake = Demo.geo(ip) { return fake }
+        #endif
         let s = session(timeout: 6, useProxy: useProxy)
         defer { s.invalidateAndCancel() }
         if let url = URL(string: "https://ipwho.is/\(ip)"),

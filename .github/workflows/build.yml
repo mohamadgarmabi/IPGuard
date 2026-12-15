@@ -29,6 +29,12 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt
       - run: python tests/windows_smoke.py
+      - run: python tests/ui_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-ui-screenshots
+          path: desktop/ui-shots/
 
   build:
     needs: [test-linux, test-windows]
@@ -39,10 +45,10 @@ jobs:
             name: ipguard-linux-x86_64
             flags: >-
               --hidden-import pystray._xorg --hidden-import pystray._appindicator
-              --hidden-import PIL._tkinter_finder --add-data linux:linux
+              --hidden-import PIL._tkinter_finder --add-data linux:linux --collect-data customtkinter
           - os: windows-latest
             name: ipguard-windows-x64
-            flags: --windowed --uac-admin
+            flags: --windowed --uac-admin --collect-data customtkinter
     runs-on: ${{ matrix.os }}
     defaults: { run: { working-directory: desktop, shell: bash } }
     steps:
@@ -65,14 +71,12 @@ jobs:
           path: desktop/${{ matrix.name }}.*
 
   build-macos:
-    # macos-15 (arm64) runners are often out of capacity; macos-14 still ships Xcode 16
-    # with the macOS 15 SDK the app targets.
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 30
     defaults: { run: { working-directory: macos } }
     steps:
       - uses: actions/checkout@v4
-      - run: echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
+      - run: xcodebuild -version
       - run: ./build.sh
       - run: cd build && ditto -c -k --keepParent IPGuard.app ../ipguard-macos.zip
       - uses: actions/upload-artifact@v4

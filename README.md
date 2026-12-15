@@ -16,19 +16,17 @@ All versions: [Releases](https://github.com/mohamadgarmabi/IPGuard/releases)
 
 ## Demo
 
-[![IPGuard demo: the IP changes, the blocked app is frozen and then closed](docs/demo.gif)](https://mohamadgarmabi.github.io/IPGuard/demo.mp4)
+[![IPGuard on macOS: the IP changes, the blocked app is frozen and then closed](docs/demo-macos.gif)](https://mohamadgarmabi.github.io/IPGuard/demo-macos.mp4)
 
-*The public IP changes from Frankfurt to Amsterdam. IPGuard freezes the blocked app (the clock) at once, closes it 4 seconds later and blocks the chosen domains. Click for the full-quality video. The demo uses example IPs.*
+*IPGuard on macOS, dashboard on the left and menu bar panel on the right. The public IP changes from Frankfurt to Amsterdam, so the app on “Block on IP change” is frozen at once and closed 4 seconds later, and the chosen domains are blocked. “Trust new IP & unfreeze” resumes everything. Click for the full-quality video. The demo uses example IPs.*
 
-| | macOS | Linux | Windows |
-|---|---|---|---|
-| Code | [`macos/`](macos) (Swift / SwiftUI) | [`desktop/`](desktop) (Python) | [`desktop/`](desktop) (Python) |
-| UI | Menu bar + dashboard | Tray icon + dashboard | Tray icon + dashboard |
-| Freeze apps | `SIGSTOP` → `SIGKILL` | `SIGSTOP` → `SIGKILL` | `NtSuspendProcess` → `TerminateProcess` |
-| Block IPs | `pf` anchor | `nftables` table `inet ipguard` | Windows Firewall rules (group `IPGuard`) |
-| Block domains | `/etc/hosts` | `/etc/hosts` | `…\drivers\etc\hosts` |
-| Admin rights | Root helper + sudoers rule (password asked once) | Root helper + sudoers rule (pkexec asks once) | The app runs as administrator (UAC) |
-| Start at login | LaunchAgent | `~/.config/autostart` | Scheduled task at logon (highest privileges) |
+### Windows & Linux
+
+| Everything OK | Connection changed: apps paused |
+|---|---|
+| ![IPGuard on Windows/Linux: protected](docs/desktop-home.png) | ![IPGuard on Windows/Linux: apps paused, dark mode](docs/desktop-paused-dark.png) |
+
+Made to be easy for everyone: one clear sentence says what is happening, the buttons are big, the words are plain (“Pause on change”, “Safe places”), there's a short welcome guide, a light/dark theme and three text sizes.
 
 ## Features
 
@@ -64,8 +62,8 @@ You need Python 3.8+, `nftables` and a tray (AppIndicator or an X11 system tray)
 
 ```bash
 # Debian/Ubuntu
-sudo apt install nftables python3-tk python3-psutil python3-pil
-pip install --user pystray          # optional: tray icon
+sudo apt install nftables python3-tk python3-psutil python3-pil python3-pil.imagetk
+pip install --user customtkinter pystray
 cd desktop && python3 run.py
 ```
 

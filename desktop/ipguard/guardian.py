@@ -13,7 +13,7 @@ import psutil
 
 from . import config as store
 from . import net, procs
-from .config import AppRule, Config, DomainRule, POLICY_LABEL
+from .config import AppRule, Config, DomainRule, POLICY_LABEL, SITE_LABEL
 from .firewall import FirewallPlan, backend
 
 
@@ -58,7 +58,7 @@ class Guardian:
     def start(self) -> None:
         self.log("IPGuard started")
         if self.config.frozen:
-            self.log("Still FROZEN from previous session: %s" % self.config.frozenReason, True)
+            self.log("Apps are still paused from last time: %s" % self.config.frozenReason, True)
         for target in (self._poll_loop, self._enforce_loop, self._netwatch_loop, self._resolve_loop,
                        self._firewall_loop, self._catalog_loop):
             threading.Thread(target=target, daemon=True).start()
@@ -137,14 +137,14 @@ class Guardian:
             self._fail_count += 1
             if (cfg.enabled and not cfg.frozen and cfg.freezeWhenOffline and self._fail_count >= 3
                     and cfg.trustedIPs):
-                self.freeze("IP check failed %d× (connection/VPN lost)" % self._fail_count)
+                self.freeze("Your connection could not be checked %d times (VPN or proxy lost?)" % self._fail_count)
             return
         ip, cc, self._last_endpoint = r
         self._fail_count = 0
         self.online = True
         self.last_check = time.time()
         if self.current is None or self.current.ip != ip:
-            self.log("Public IP: %s%s" % (ip, " (%s)" % cc if cc else ""))
+            self.log("Your internet address is now %s%s" % (ip, " (%s)" % cc if cc else ""))
             info = copy.copy(self.geo_cache.get(ip)) or net.IPInfo(ip)
             if info.countryCode is None:
                 info.countryCode = cc
@@ -158,7 +158,7 @@ class Guardian:
             return
         if not cfg.trustedIPs:
             self.update(lambda c: c.trustedIPs.append(ip))
-            self.log("Armed. Trusted IP: %s" % ip, True)
+            self.log("Protection is on. This connection is now a safe place: %s" % ip, True)
         if not self.config.trustedCountries and cc:
             self.update(lambda c: c.trustedCountries.append(cc))
         if not self._violates(ip, cc):
@@ -169,7 +169,8 @@ class Guardian:
             return
         if self.config.frozen:
             return
-        what = ("IP changed to %s" % ip) if self.config.trigger == "ipChange" else ("Country changed to %s" % (cc or "?"))
+        what = (("Your internet address changed to %s" % ip) if self.config.trigger == "ipChange"
+                else ("Your country changed to %s" % (cc or "?")))
         self.freeze("%s%s" % (what, " (%s)" % cc if cc and self.config.trigger == "ipChange" else ""))
 
     def _violates(self, ip: str, cc: Optional[str]) -> bool:
@@ -210,7 +211,7 @@ class Guardian:
             except Exception:
                 continue
             if last is not None and sig != last:
-                self.log("Network changed — checking IP")
+                self.log("Your network changed — checking the connection")
                 self.request_check()
                 if self.config.frozen and self.config.lockdownOnFreeze:
                     self.apply_firewall(resolve=False)
@@ -232,8 +233,8 @@ class Guardian:
         self.apply_firewall(resolve=True)
         self._beep()
         delay = int(self.config.killDelay)
-        self.log("FROZEN — %s. Closing blocked apps in %ds" % (reason, delay), True)
-        self.notify("IPGuard: apps frozen", "%s. Blocked apps close in %ds." % (reason, delay))
+        self.log("Apps paused — %s. Closing them in %d seconds" % (reason, delay), True)
+        self.notify("IPGuard paused your apps", "%s. They close in %d seconds." % (reason, delay))
 
     def unfreeze(self, trust_current: bool) -> None:
         if trust_current:
@@ -245,7 +246,7 @@ class Guardian:
             c.frozenAt = None
         self.update(f)
         self.enforce()
-        self.log("Unfrozen", True)
+        self.log("Apps can run again", True)
 
     def trust_current_ip(self) -> None:
         cur = self.current
@@ -258,7 +259,7 @@ class Guardian:
             if cur.countryCode and cur.countryCode not in c.trustedCountries:
                 c.trustedCountries.append(cur.countryCode)
         self.update(f)
-        self.log("Trusted %s" % cur.ip)
+        self.log("Added %s to your safe places" % cur.ip)
 
     # ------------------------------------------------------------ process enforcement
 
@@ -387,15 +388,15 @@ class Guardian:
             self.helper_ok = self.fw.ping()
             self.firewall_status = ("Error: %s" % out.strip()[:300]) if self.helper_ok else "Helper not installed"
             if not plan.is_empty:
-                self.log("Firewall: %s" % self.firewall_status, True)
+                self.log("Website blocking problem: %s" % self.firewall_status, True)
 
     def install_helper(self) -> None:
-        self.log("Installing firewall helper (admin password)…")
+        self.log("Setting up website blocking (asks for your password)…")
 
         def job():
             ok, msg = self.fw.install()
             self.helper_ok = ok
-            self.log("Firewall helper installed" if ok else "Helper install failed: %s" % msg, not ok)
+            self.log("Website blocking is set up" if ok else "Setup didn't finish: %s" % msg, not ok)
             if ok:
                 self.apply_firewall(resolve=True)
         threading.Thread(target=job, daemon=True).start()
@@ -423,7 +424,7 @@ class Guardian:
             if policy != "neutral":
                 c.appRules.append(AppRule(path=path, name=name, policy=policy))
         self.update(f)
-        self.log("%s: %s" % (name, POLICY_LABEL[policy]))
+        self.log("%s → %s" % (name, POLICY_LABEL[policy]))
         self.enforce()
 
     def add_domain(self, raw: str, policy: str) -> bool:
@@ -438,7 +439,7 @@ class Guardian:
                     return
             c.domainRules.append(DomainRule(host=h, policy=policy))
         self.update(f)
-        self.log("%s: %s" % (h, POLICY_LABEL[policy]))
+        self.log("%s → %s" % (h, SITE_LABEL[policy]))
         return True
 
     def set_domain_policy(self, rule_id: str, policy: str) -> None:

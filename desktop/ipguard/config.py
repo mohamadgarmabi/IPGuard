@@ -11,11 +11,12 @@ DOMAIN_POLICIES = ["allow", "blockOnChange", "alwaysBlock"]
 TRIGGERS = ["ipChange", "countryChange"]
 
 POLICY_LABEL = {
-    "allow": "White",
-    "neutral": "—",
-    "blockOnChange": "Block on IP change",
-    "alwaysBlock": "Always block",
+    "allow": "Always allow",
+    "neutral": "No rule",
+    "blockOnChange": "Pause on change",
+    "alwaysBlock": "Never allow",
 }
+SITE_LABEL = {"allow": "Always allow", "blockOnChange": "Block on change", "alwaysBlock": "Always block"}
 TRIGGER_LABEL = {"ipChange": "Any public IP change", "countryChange": "Country change only"}
 
 
