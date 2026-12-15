@@ -55,6 +55,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
     green: new THREE.Color(0x22c55e),
     red: new THREE.Color(0xef4444),
     ice: new THREE.Color(0x7dd3fc),
+    grey: new THREE.Color(0x94a3b8),
   };
 
   // ---------- stars
@@ -155,23 +156,116 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
     return { m, u };
   });
 
-  // ---------- the globe (internet) with your location
-  const globe = new THREE.Group();
+  // ---------- the Earth, with your IP address at its real place on the map
+  const R = 1.6;
+  const DEG = Math.PI / 180;
+  const globe = new THREE.Group();          // position on screen
   globe.position.set(-7.4, 0.6, -2.5);
   scene.add(globe);
-  globe.add(new THREE.Mesh(new THREE.SphereGeometry(1.25, 48, 32),
-    new THREE.MeshStandardMaterial({ color: 0x1e3a8a, emissive: 0x0b1f4d, emissiveIntensity: 0.6, roughness: 0.8 })));
-  globe.add(new THREE.Mesh(new THREE.SphereGeometry(1.27, 24, 16), new THREE.MeshBasicMaterial({ color: 0x60a5fa, wireframe: true, transparent: true, opacity: 0.18 })));
-  const pinMat = new THREE.MeshBasicMaterial({ color: C.green });
-  const pin = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 16), pinMat);
-  const pinHolder = new THREE.Group();
-  pinHolder.add(pin); pin.position.set(0, 0, 1.3); globe.add(pinHolder);
-  const pinGlow = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.24, 32), new THREE.MeshBasicMaterial({ color: C.green, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
-  pinGlow.position.copy(pin.position); pinHolder.add(pinGlow);
+  const facing = new THREE.Group();         // turns towards the camera as it orbits
+  const tilt = new THREE.Group();           // brings Europe down to the middle of the disc
+  tilt.rotation.x = 0.62;
+  const earth = new THREE.Group();          // the planet and its pins
+  globe.add(facing); facing.add(tilt); tilt.add(earth);
+
+  const loader = new THREE.TextureLoader();
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const tex = (file: string, color = true) => {
+    const t = loader.load(`${import.meta.env.BASE_URL}textures/earth/${file}`);
+    if (color) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = maxAniso;
+    return t;
+  };
+
+  // Day map, oceans that shine, relief, and city lights that only show on the night side.
+  const sunDir = { value: new THREE.Vector3() };
+  const earthMat = new THREE.MeshPhongMaterial({
+    map: tex("earth_atmos_2048.jpg"),
+    specularMap: tex("earth_specular_2048.jpg", false),
+    specular: new THREE.Color(0x4a5a70),
+    shininess: 22,
+    normalMap: tex("earth_normal_2048.jpg", false),
+    normalScale: new THREE.Vector2(0.85, -0.85),
+    emissiveMap: tex("earth_lights_2048.png"),
+    emissive: new THREE.Color(0xffc477),
+    emissiveIntensity: 1.4,
+  });
+  earthMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uSunDir = sunDir;
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 uSunDir;")
+      .replace("#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= smoothstep(0.12, -0.25, dot(normal, uSunDir));");
+  };
+  earth.add(new THREE.Mesh(new THREE.SphereGeometry(R, 96, 64), earthMat));
+
+  const clouds = new THREE.Mesh(new THREE.SphereGeometry(R * 1.012, 96, 64),
+    new THREE.MeshLambertMaterial({ map: tex("earth_clouds_1024.png"), transparent: true, opacity: 0.85, depthWrite: false }));
+  earth.add(clouds);
+
+  // Atmosphere: a soft rim of light that turns red when the connection changes.
+  const atmoColor = { value: new THREE.Color(0x4aa8ff) };
+  const atmosphere = new THREE.Mesh(new THREE.SphereGeometry(R * 1.1, 64, 48), new THREE.ShaderMaterial({
+    uniforms: { uColor: atmoColor },
+    vertexShader: "varying vec3 vN; void main() { vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    // Brightest at the planet's edge, fading to nothing at the outside of the shell.
+    fragmentShader: "uniform vec3 uColor; varying vec3 vN; void main() { float i = pow(smoothstep(0.0, 0.5, -vN.z), 2.2) * 0.75; gl_FragColor = vec4(uColor * i, 1.0); }",
+    side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+  }));
+  globe.add(atmosphere);
+
+  // Latitude/longitude → a point on the sphere, matching how the map wraps around it.
+  function onEarth(lat: number, lon: number, r: number) {
+    const phi = (90 - lat) * DEG, th = (lon + 180) * DEG;
+    return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(th), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(th));
+  }
+
+  // An IP marker: a beam out of the ground, a glowing head and circular pulses on the surface.
+  const Z = new THREE.Vector3(0, 0, 1);
+  function makeMarker(lat: number, lon: number) {
+    const up = onEarth(lat, lon, 1).normalize();
+    const g = new THREE.Group();
+    g.position.copy(up.clone().multiplyScalar(R * 1.005));
+    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+    const mat = new THREE.MeshBasicMaterial({ color: C.green, transparent: true });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.32, 8), mat);
+    beam.position.y = 0.16;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 16), mat);
+    head.position.y = 0.33;
+    g.add(beam, head);
+    const rings = [0, 1].map(() => {
+      const r = new THREE.Mesh(new THREE.RingGeometry(0.05, 0.065, 48),
+        new THREE.MeshBasicMaterial({ color: C.green, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+      r.quaternion.setFromUnitVectors(Z, new THREE.Vector3(0, 1, 0));
+      r.position.y = 0.004;
+      g.add(r);
+      return r;
+    });
+    earth.add(g);
+    return { g, mat, head, rings, up, level: 0 };
+  }
+  const homeMark = makeMarker(HOME.lat, HOME.lon);
+  const awayMark = makeMarker(AWAY.lat, AWAY.lon);
+  // Turn the Earth so the point between the two cities faces the camera.
+  const between = onEarth((HOME.lat + AWAY.lat) / 2, (HOME.lon + AWAY.lon) / 2, 1);
+  const centreYaw = Math.atan2(between.x, between.z);
+
+  // The jump from the old IP to the new one, drawn as an arc above the surface.
+  const arcCurve = new THREE.QuadraticBezierCurve3(
+    homeMark.up.clone().multiplyScalar(R * 1.01),
+    homeMark.up.clone().add(awayMark.up).normalize().multiplyScalar(R * 1.2),
+    awayMark.up.clone().multiplyScalar(R * 1.01),
+  );
+  const arcGeo = new THREE.TubeGeometry(arcCurve, 48, 0.009, 6, false);
+  const arcMat = new THREE.MeshBasicMaterial({ color: C.red, transparent: true, opacity: 0.95 });
+  const arc = new THREE.Mesh(arcGeo, arcMat);
+  arcGeo.setDrawRange(0, 0);
+  earth.add(arc);
+
   const lblCanvas = document.createElement("canvas"); lblCanvas.width = 512; lblCanvas.height = 128;
   const lblTex = new THREE.CanvasTexture(lblCanvas); lblTex.colorSpace = THREE.SRGBColorSpace;
   const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: lblTex, transparent: true, depthWrite: false }));
-  label.scale.set(3.2, 0.8, 1); label.position.set(0, -1.85, 0); globe.add(label);
+  label.scale.set(3.2, 0.8, 1); label.position.set(0, -R - 0.75, 0); globe.add(label);
   function drawLabel(city: string, ip: string, ok: boolean) {
     const x = lblCanvas.getContext("2d")!;
     x.clearRect(0, 0, 512, 128);
@@ -200,13 +294,15 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
   function setPhase(p: Phase) {
     if (p === phase) return;
     phase = p;
-    if (p === "watch") { drawSymbol("check"); drawLabel(HOME.city, HOME.ip, true); }
-    if (p === "change") { drawSymbol("alert"); drawLabel(AWAY.city, AWAY.ip, false); }
-    if (p === "paused") drawSymbol("pause");
-    if (p === "trust") { drawSymbol("check"); drawLabel(AWAY.city, AWAY.ip, true); }
+    // Each phase draws its own state, so starting mid-story (?t=8) looks right too.
+    drawSymbol(p === "change" ? "alert" : p === "paused" || p === "closed" ? "pause" : "check");
+    const at = p === "watch" ? HOME : AWAY;
+    drawLabel(at.city, at.ip, p === "watch" || p === "trust");
     opts.onPhase(p);
   }
 
+  const gw = new THREE.Vector3();
+  const atmoBlue = new THREE.Color(0x4aa8ff);
   const ease = (a: number) => (a < 0 ? 0 : a > 1 ? 1 : a * a * (3 - 2 * a));
   const tmp = new THREE.Color();
 
@@ -229,13 +325,34 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
     shield.rotation.y = Math.sin(time * 0.6) * 0.35;
     ring.rotation.z += dt * 0.3;
 
-    const where = p === "watch" ? HOME.rot : AWAY.rot;
-    pinHolder.rotation.y += (where - pinHolder.rotation.y) * 0.06;
-    globe.rotation.y += dt * 0.15;
-    pinMat.color.lerp(alert ? C.red : C.green, 0.1);
-    pinGlow.material.color.copy(pinMat.color);
-    pinGlow.scale.setScalar(1 + ((time * 1.5) % 1) * 1.4);
-    pinGlow.material.opacity = 0.8 * (1 - ((time * 1.5) % 1));
+    // Earth: Europe stays towards the camera, sways gently; clouds drift.
+    globe.getWorldPosition(gw);
+    const camYaw = Math.atan2(camera.position.x - gw.x, camera.position.z - gw.z);
+    facing.rotation.y = camYaw;
+    earth.rotation.y = -centreYaw + Math.sin(time * 0.18) * 0.35;
+    clouds.rotation.y += dt * 0.012;
+    sunDir.value.copy(key.position).normalize().transformDirection(camera.matrixWorldInverse);
+    atmoColor.value.lerp(alert ? C.red : atmoBlue, 0.06);
+
+    // IP markers: the current address is bright and pulsing, the old one fades.
+    const onAway = p !== "watch";
+    for (const [mk, active] of [[homeMark, !onAway], [awayMark, onAway]] as const) {
+      mk.level += ((active ? 1 : 0.25) - mk.level) * 0.08;
+      mk.mat.color.lerp(active && alert ? C.red : active ? C.green : C.grey, 0.1);
+      mk.mat.opacity = 0.35 + mk.level * 0.65;
+      mk.head.scale.setScalar(0.6 + mk.level * 0.4 + (active ? Math.sin(time * 4) * 0.08 : 0));
+      mk.rings.forEach((r, i) => {
+        const k = (time * 0.9 + i * 0.5) % 1;
+        r.scale.setScalar(1 + k * 5);
+        r.material.color.copy(mk.mat.color);
+        r.material.opacity = active ? (1 - k) * 0.9 : 0;
+      });
+    }
+    // The arc grows from the old place to the new one when the change is spotted.
+    const arcK = p === "watch" ? 0 : ease((t - T.change) / 0.9);
+    arcGeo.setDrawRange(0, Math.floor(arcK * arcGeo.index!.count / 3) * 3);
+    arcMat.color.lerp(alert ? C.red : C.green, 0.08);
+    arcMat.opacity = p === "trust" ? 0.5 : 0.95;
     label.quaternion.copy(camera.quaternion);
 
     appGroup.rotation.y += dt * (alert ? 0.05 : 0.22);
@@ -256,7 +373,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
       u.badge?.material.color.set(freeze > 0.5 ? 0x7dd3fc : 0xf97316);
     }
 
-    globe.getWorldPosition(start);
+    (onAway ? awayMark : homeMark).head.getWorldPosition(start);
     root.getWorldPosition(end);
     for (const pk of packets) {
       pk.t += dt * pk.speed * (alert ? 1.5 : 1);
@@ -281,7 +398,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: SceneOptions): Scen
     camera.aspect = w / h;
     camera.position.z = w < 700 ? 24 : w < 1000 ? 19.5 : 17;
     globe.position.x = w < 700 ? -3.4 : w < 1000 ? -6.2 : -7.4;
-    globe.position.y = w < 700 ? -4.6 : 0.6;
+    globe.position.y = w < 700 ? -4.9 : 0.6;
     camera.updateProjectionMatrix();
   }
   const ro = new ResizeObserver(resize);

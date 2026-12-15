@@ -2,5 +2,5 @@
 export type Phase = "watch" | "change" | "paused" | "closed" | "trust";
 
 export const KILL_DELAY = 4;
-export const HOME = { city: "Frankfurt, Germany", ip: "198.51.100.23", rot: -0.15 };
-export const AWAY = { city: "Amsterdam, Netherlands", ip: "203.0.113.77", rot: 1.35 };
+export const HOME = { city: "Frankfurt, Germany", ip: "198.51.100.23", lat: 50.11, lon: 8.68 };
+export const AWAY = { city: "Amsterdam, Netherlands", ip: "203.0.113.77", lat: 52.37, lon: 4.9 };
