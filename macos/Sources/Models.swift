@@ -77,9 +77,15 @@ struct Config: Codable {
     var freezeWhenOffline = false
     var useSystemProxy = true
     var showIPInMenuBar = false
+    var showSpeedInMenuBar = false
     var helperPrompted = false
 
     init() {}
+
+    /// True when the IP is one of the trusted IPs or inside a trusted range.
+    func trusts(ip: String) -> Bool {
+        trustedIPs.contains { $0 == ip || IPRange($0)?.contains(ip) == true }
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -105,6 +111,7 @@ struct Config: Codable {
         freezeWhenOffline = v(.freezeWhenOffline, d.freezeWhenOffline)
         useSystemProxy = v(.useSystemProxy, d.useSystemProxy)
         showIPInMenuBar = v(.showIPInMenuBar, d.showIPInMenuBar)
+        showSpeedInMenuBar = v(.showSpeedInMenuBar, d.showSpeedInMenuBar)
         helperPrompted = v(.helperPrompted, d.helperPrompted)
     }
 }

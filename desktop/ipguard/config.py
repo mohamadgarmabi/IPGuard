@@ -56,6 +56,7 @@ class Config:
     freezeWhenOffline: bool = False
     useSystemProxy: bool = True
     showIPInMenuBar: bool = False
+    showSpeedInMenuBar: bool = False
     helperPrompted: bool = False
 
     @staticmethod

@@ -15,6 +15,7 @@ from . import config as store
 from . import net, procs
 from .config import AppRule, Config, DomainRule, POLICY_LABEL, SITE_LABEL
 from .firewall import FirewallPlan, backend
+from .speed import SpeedMeter
 
 
 @dataclass
@@ -37,6 +38,7 @@ class Guardian:
         self.stopped_pids = 0
         self.killed_total = 0
         self.geo_cache: Dict[str, net.IPInfo] = {}
+        self.speed = SpeedMeter()
         self.on_notify: Optional[Callable[[str, str], None]] = None
 
         self.fw = backend()
@@ -60,7 +62,7 @@ class Guardian:
         if self.config.frozen:
             self.log("Apps are still paused from last time: %s" % self.config.frozenReason, True)
         for target in (self._poll_loop, self._enforce_loop, self._netwatch_loop, self._resolve_loop,
-                       self._firewall_loop, self._catalog_loop):
+                       self._firewall_loop, self._catalog_loop, self._speed_loop):
             threading.Thread(target=target, daemon=True).start()
         threading.Thread(target=self._initial_helper_check, daemon=True).start()
 
@@ -199,6 +201,14 @@ class Guardian:
                         merged.countryCode = self.current.countryCode
                     self.current = merged
         self._geo_pool.submit(job)
+
+    def _speed_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.speed.sample()
+            except Exception:  # adapter list changed while reading: try again next second
+                pass
+            self._stop.wait(1.0)
 
     def _netwatch_loop(self) -> None:
         last = None

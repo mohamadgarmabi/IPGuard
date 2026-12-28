@@ -64,6 +64,7 @@ final class Guardian: ObservableObject {
             Task { @MainActor in self?.applyFirewall(resolve: true) }
         }
         restartPolling()
+        SpeedMeter.shared.start()
 
         Task.detached {
             let ok = Helper.ping()
@@ -141,7 +142,7 @@ final class Guardian: ObservableObject {
 
     private func violates(ip: String, cc: String?) -> Bool {
         switch config.trigger {
-        case .ipChange: return !config.trustedIPs.contains(ip)
+        case .ipChange: return !config.trusts(ip: ip)
         case .countryChange:
             guard let cc else { return false }
             return !config.trustedCountries.contains(cc)
@@ -181,7 +182,7 @@ final class Guardian: ObservableObject {
 
     func unfreeze(trustCurrent: Bool) {
         if trustCurrent, let ip = current?.ip {
-            if !config.trustedIPs.contains(ip) { config.trustedIPs.append(ip) }
+            if !config.trusts(ip: ip) { config.trustedIPs.append(ip) }
             if let cc = current?.countryCode, !config.trustedCountries.contains(cc) { config.trustedCountries.append(cc) }
             log("Trusted \(ip)")
         }
@@ -194,9 +195,30 @@ final class Guardian: ObservableObject {
 
     func trustCurrentIP() {
         guard let ip = current?.ip else { return }
-        if !config.trustedIPs.contains(ip) { config.trustedIPs.append(ip) }
+        if !config.trusts(ip: ip) { config.trustedIPs.append(ip) }
         if let cc = current?.countryCode, !config.trustedCountries.contains(cc) { config.trustedCountries.append(cc) }
         log("Trusted \(ip)")
+    }
+
+    /// Adds an IP, a CIDR block or a range to the trusted list.
+    func addTrustedIP(_ raw: String) -> AddResult {
+        guard let r = IPRange(raw) else {
+            return .invalid("Not a valid IP or range. Examples: 1.2.3.4, 1.2.3.0/24, 1.2.3.10-1.2.3.50")
+        }
+        guard !config.trustedIPs.contains(r.text) else { return .already("\(r.text) is already in the list") }
+        config.trustedIPs.append(r.text)
+        log("Trusted \(r.text)")
+        return .added("Added \(r.text)")
+    }
+
+    func addTrustedCountry(_ raw: String) -> AddResult {
+        guard let c = Country.match(raw) else {
+            return .invalid(Country.search(raw).isEmpty ? "No country with this name or code" : "More than one country matches: pick one from the list")
+        }
+        guard !config.trustedCountries.contains(c.code) else { return .already("\(c.name) is already in the list") }
+        config.trustedCountries.append(c.code)
+        log("Trusted country: \(c.name)")
+        return .added("Added \(Net.flag(c.code)) \(c.name)")
     }
 
     // MARK: process enforcement
