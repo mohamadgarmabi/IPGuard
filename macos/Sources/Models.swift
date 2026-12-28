@@ -82,6 +82,11 @@ struct Config: Codable {
 
     init() {}
 
+    /// True when the IP is one of the trusted IPs or inside a trusted range.
+    func trusts(ip: String) -> Bool {
+        trustedIPs.contains { $0 == ip || IPRange($0)?.contains(ip) == true }
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Config()

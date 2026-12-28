@@ -79,6 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: xcodebuild -version
+      - run: bash tests/run.sh
       - run: ./build.sh
       - run: cd build && ditto -c -k --keepParent IPGuard.app ../ipguard-macos.zip
       - uses: actions/upload-artifact@v4

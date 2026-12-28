@@ -30,7 +30,7 @@ Made to be easy for everyone: one clear sentence says what is happening, the but
 
 ## Features
 
-- **Trigger:** any public IP change, or only a country change. Trusted IPs and countries (e.g. your VPN exit IPs) never trigger it. The first IP it sees is trusted automatically.
+- **Trigger:** any public IP change, or only a country change. Trusted IPs (e.g. your VPN exit IPs) never trigger the first, trusted countries never trigger the second. On macOS you can also trust a whole range (`1.2.3.0/24` or `1.2.3.10-1.2.3.50`). The first IP it sees is trusted automatically.
 - **Confirmation:** a change is double-checked with a second, independent endpoint before anything freezes.
 - **Per-app policy:** `White` (never touched), `Block on IP change` (frozen on change, closed after N seconds) or `Always block` (can never run).
 - **Domains & APIs:** block a domain, URL, IP or CIDR always or only on change. A `White` entry stays reachable during Lockdown.

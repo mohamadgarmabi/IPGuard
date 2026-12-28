@@ -37,7 +37,7 @@ struct IPCard: View {
                 }
                 HStack(spacing: 6) {
                     if let ip = g.current?.ip {
-                        let trusted = g.config.trustedIPs.contains(ip)
+                        let trusted = g.config.trusts(ip: ip)
                         Label(trusted ? "Trusted IP" : "Not trusted", systemImage: trusted ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(trusted ? .green : .orange)
                     }
@@ -157,7 +157,7 @@ struct MenuContent: View {
                     Button(role: .destructive) { g.freeze("Manual panic freeze") } label: {
                         Label("Freeze now", systemImage: "snowflake")
                     }
-                    if let ip = g.current?.ip, !g.config.trustedIPs.contains(ip) {
+                    if let ip = g.current?.ip, !g.config.trusts(ip: ip) {
                         Button("Trust this IP") { g.trustCurrentIP() }
                     }
                 }
@@ -483,7 +483,9 @@ struct ConnectionsView: View {
 struct TrustedView: View {
     @EnvironmentObject var g: Guardian
     @State private var newIP = ""
-    @State private var newCC = ""
+    @State private var newCountry = ""
+    @State private var ipResult: AddResult?
+    @State private var countryResult: AddResult?
 
     var body: some View {
         Form {
@@ -494,52 +496,130 @@ struct TrustedView: View {
                 Text("Your IP is checked every \(Int(g.config.pollInterval))s and instantly whenever the network changes. If it isn't trusted, blocked apps are frozen at once and closed after \(Int(g.config.killDelay))s.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Trusted IPs (e.g. your VPN exit IPs)") {
-                ForEach(g.config.trustedIPs, id: \.self) { ip in
-                    HStack {
-                        Text(g.geoCache[ip]?.flag ?? "🌐")
-                        Text(ip).font(.system(.body, design: .monospaced))
-                        Text(g.geoCache[ip]?.place ?? "").foregroundStyle(.secondary)
-                        Spacer()
-                        Button { g.config.trustedIPs.removeAll { $0 == ip } } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
-                    }.onAppear { g.loadGeo(ip) }
+            Section("Trusted IPs and ranges (e.g. your VPN exit IPs)") {
+                if g.config.trigger != .ipChange { unusedNote("IPs", .ipChange) }
+                ForEach(g.config.trustedIPs, id: \.self) { entry in
+                    IPEntryRow(entry: entry)
                 }
                 HStack {
-                    TextField("Add IP", text: $newIP)
-                    Button("Add") {
-                        let s = newIP.trimmingCharacters(in: .whitespaces)
-                        if Net.isIP(s), !g.config.trustedIPs.contains(s) { g.config.trustedIPs.append(s); newIP = "" }
-                    }
-                    Button("Add current") { g.trustCurrentIP() }
+                    TextField("Add IP or range", text: $newIP, prompt: Text("1.2.3.4, 1.2.3.0/24 or 1.2.3.10-1.2.3.50"))
+                        .onSubmit(addIP)
+                    Button("Add", action: addIP).disabled(isBlank(newIP))
+                    Button("Add current", action: addCurrent).disabled(g.current == nil)
                 }
+                resultLine(ipResult)
             }
             Section("Trusted countries") {
+                if g.config.trigger != .countryChange { unusedNote("Countries", .countryChange) }
                 ForEach(g.config.trustedCountries, id: \.self) { cc in
                     HStack {
-                        Text("\(Net.flag(cc)) \(cc)  \(Locale.current.localizedString(forRegionCode: cc) ?? "")")
+                        Text("\(Net.flag(cc)) \(Country.name(cc))")
+                        Text(cc).foregroundStyle(.secondary)
                         Spacer()
                         Button { g.config.trustedCountries.removeAll { $0 == cc } } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove \(Country.name(cc))")
                     }
                 }
                 HStack {
-                    TextField("Country code, e.g. DE", text: $newCC)
-                    Button("Add") {
-                        let s = newCC.trimmingCharacters(in: .whitespaces).uppercased()
-                        if s.count == 2, !g.config.trustedCountries.contains(s) { g.config.trustedCountries.append(s); newCC = "" }
+                    TextField("Add country", text: $newCountry, prompt: Text("Name or code, e.g. Germany or DE"))
+                        .onSubmit { addCountry(newCountry) }
+                    Button("Add") { addCountry(newCountry) }.disabled(isBlank(newCountry))
+                    Menu("Choose…") {
+                        ForEach(Country.all) { c in
+                            Button("\(Net.flag(c.code)) \(c.name)") { addCountry(c.code) }
+                        }
+                    }.fixedSize()
+                }
+                let suggestions = Country.search(newCountry).prefix(5)
+                if !suggestions.isEmpty {
+                    // One row: as separate rows their ids would clash with the trusted countries above.
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(suggestions) { c in
+                            Button { addCountry(c.code) } label: {
+                                Label("\(Net.flag(c.code)) \(c.name)", systemImage: "plus.circle")
+                            }.buttonStyle(.borderless)
+                        }
                     }
                 }
+                resultLine(countryResult)
             }
             Section {
                 Button("Reset — trust whatever IP I have next") {
                     g.config.trustedIPs = []
                     g.config.trustedCountries = []
+                    ipResult = nil
+                    countryResult = nil
                 }
             }
         }
         .formStyle(.grouped)
         .navigationTitle("Trusted IPs")
+        .onChange(of: newIP) { _, v in if !v.isEmpty { ipResult = nil } }
+        .onChange(of: newCountry) { _, v in if !v.isEmpty { countryResult = nil } }
+    }
+
+    private func isBlank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private func addIP() {
+        guard !isBlank(newIP) else { return }
+        let r = g.addTrustedIP(newIP)
+        ipResult = r
+        if case .added = r { newIP = "" }
+    }
+
+    private func addCurrent() {
+        guard let ip = g.current?.ip else { return }
+        ipResult = g.config.trusts(ip: ip) ? .already("Your current IP \(ip) is already trusted") : g.addTrustedIP(ip)
+    }
+
+    private func addCountry(_ text: String) {
+        guard !isBlank(text) else { return }
+        let r = g.addTrustedCountry(text)
+        countryResult = r
+        if case .added = r { newCountry = "" }
+    }
+
+    private func unusedNote(_ what: String, _ needed: TriggerMode) -> some View {
+        Label("\(what) here are not used now. They count only when the trigger is “\(needed.label)”.", systemImage: "info.circle")
+            .font(.caption).foregroundStyle(.orange)
+    }
+
+    @ViewBuilder private func resultLine(_ r: AddResult?) -> some View {
+        switch r {
+        case .added(let s): Label(s, systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+        case .already(let s): Label(s, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+        case .invalid(let s): Label(s, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
+        case nil: EmptyView()
+        }
+    }
+}
+
+/// One trusted IP (with its place) or range (with its size).
+struct IPEntryRow: View {
+    @EnvironmentObject var g: Guardian
+    let entry: String
+
+    var body: some View {
+        let range = IPRange(entry)
+        let single = range?.isSingle ?? true
+        HStack {
+            if single { Text(g.geoCache[entry]?.flag ?? "🌐") } else { Image(systemName: "arrow.left.and.right") }
+            Text(entry).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+            if single {
+                Text(g.geoCache[entry]?.place ?? "").foregroundStyle(.secondary)
+            } else {
+                Text(range?.count.map { "\($0.formatted()) addresses" } ?? "Range").foregroundStyle(.secondary)
+            }
+            if let ip = g.current?.ip, range?.contains(ip) == true {
+                Text("current").font(.caption).foregroundStyle(.green)
+            }
+            Spacer()
+            Button { g.config.trustedIPs.removeAll { $0 == entry } } label: { Image(systemName: "minus.circle") }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Remove \(entry)")
+        }
+        .onAppear { if single { g.loadGeo(entry) } }
     }
 }
 
