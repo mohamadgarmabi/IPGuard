@@ -64,6 +64,7 @@ final class Guardian: ObservableObject {
             Task { @MainActor in self?.applyFirewall(resolve: true) }
         }
         restartPolling()
+        SpeedMeter.shared.start()
 
         Task.detached {
             let ok = Helper.ping()

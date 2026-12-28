@@ -11,6 +11,7 @@ from ipguard import net, procs  # noqa: E402
 from ipguard.config import Config, DomainRule  # noqa: E402
 from ipguard.firewall import FirewallPlan, backend  # noqa: E402
 from ipguard.fw_windows import hosts_path, run_ps  # noqa: E402
+from ipguard.speed import SpeedMeter  # noqa: E402
 
 
 def reachable(url: str) -> bool:
@@ -49,6 +50,18 @@ assert "IPGuard" not in open(hosts_path(), encoding="utf-8", errors="replace").r
 assert not run_ps("Get-NetFirewallRule -Group IPGuard -ErrorAction SilentlyContinue")[1].strip()
 time.sleep(2)
 assert reachable("https://1.1.1.1/cdn-cgi/trace"), "1.1.1.1 should work again"
+
+# Speed meter: a 5 MB download must show up on a real adapter.
+meter = SpeedMeter()
+meter.sample()
+req = urllib.request.Request("https://speed.cloudflare.com/__down?bytes=5000000",
+                             headers={"User-Agent": "Mozilla/5.0"})  # the default Python agent gets a 403
+with urllib.request.urlopen(req, timeout=30) as r:
+    assert len(r.read()) == 5000000
+time.sleep(0.5)
+meter.sample()
+print("adapters:", sorted(meter._physical), "speed:", meter.speed)
+assert meter.speed and meter.speed.down > 100_000, meter.speed
 
 # Process control: suspend + kill a child.
 p = subprocess.Popen(["ping", "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL)

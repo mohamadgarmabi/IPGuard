@@ -18,6 +18,7 @@ import customtkinter as ctk
 from . import autostart, net, procs
 from .config import config_dir
 from .guardian import Guardian
+from .speed import format_speed
 
 WIN = sys.platform == "win32"
 
@@ -161,6 +162,7 @@ class App:
         g.on_notify = self.notify
         self.tray = None
         self._tray_state = None
+        self._tray_title = None
         self.start_tray()
         if start_hidden and self.tray is not None:
             self.root.withdraw()
@@ -389,11 +391,19 @@ class App:
         if c:
             title += " · %s" % (c.ip if self.g.config.showIPInMenuBar else (c.countryCode or ""))
         key = (st, title)
+        speed = self.g.speed.speed
+        if self.g.config.showSpeedInMenuBar and speed:
+            title += " · ↓ %s ↑ %s" % (format_speed(speed.down), format_speed(speed.up))
+        if title != self._tray_title:  # the speed changes every second: only the text, not icon and menu
+            self._tray_title = title
+            try:
+                self.tray.title = title
+            except Exception:
+                pass
         if key != self._tray_state:
             self._tray_state = key
             try:
                 self.tray.icon = shield_image(st)
-                self.tray.title = title
                 self.tray.update_menu()
             except Exception:
                 pass
@@ -565,6 +575,20 @@ class HomePage(Page):
             s.pack(fill="x", padx=18, pady=(0, 16))
             self.tiles[key] = (v, s)
 
+        net_card = card(f)
+        net_card.pack(fill="x", pady=(0, 16))
+        ctk.CTkLabel(net_card, text="Internet speed", font=font(17, True), text_color=TEXT
+                     ).pack(side="left", padx=20, pady=14)
+        self.speed = {}
+        for key, arrow, label, color in [("up", "↑", "Upload", GREEN), ("down", "↓", "Download", BLUE)]:
+            box = ctk.CTkFrame(net_card, fg_color="transparent")
+            box.pack(side="right", padx=(0, 20))
+            ctk.CTkLabel(box, text=arrow, font=font(20, True), text_color=color).pack(side="left")
+            ctk.CTkLabel(box, text=label, font=font(13), text_color=DIM).pack(side="left", padx=(6, 8))
+            v = ctk.CTkLabel(box, text="…", font=font(17, True), text_color=TEXT, width=96, anchor="e")
+            v.pack(side="left")
+            self.speed[key] = v
+
         self.setup = card(f, fg_color=("#FFF7ED", "#2A1E14"))
         self.setup_text = ctk.CTkLabel(self.setup, text="", font=font(14), text_color=TEXT, justify="left",
                                        anchor="w", wraplength=600)
@@ -658,6 +682,10 @@ class HomePage(Page):
         self.tiles["fw"][0].configure(text=("Ready" if g.helper_ok else "Needs setup"),
                                       text_color=GREEN if g.helper_ok else ORANGE)
         self.tiles["fw"][1].configure(text="%d website%s on the list" % (sites, "" if sites == 1 else "s"))
+
+        speed = g.speed.speed
+        self.speed["down"].configure(text=format_speed(speed.down) if speed else "…")
+        self.speed["up"].configure(text=format_speed(speed.up) if speed else "…")
 
         if g.helper_ok:
             self.setup.pack_forget()
@@ -1118,6 +1146,8 @@ class SettingsPage(Page):
         slider(b, "pollInterval", "Check every", 1, 60)
         toggle(b, "useSystemProxy", "Check through the system proxy", "Turn on if your VPN works as a proxy.")
         toggle(b, "showIPInMenuBar", "Show my full internet address on the tray icon", "")
+        toggle(b, "showSpeedInMenuBar", "Show my internet speed on the tray icon",
+               "Point at the icon next to the clock to see download and upload speed.")
 
         c = section("Look")
         row = ctk.CTkFrame(c, fg_color="transparent")

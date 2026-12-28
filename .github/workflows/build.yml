@@ -16,8 +16,9 @@ jobs:
     defaults: { run: { working-directory: desktop } }
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables python3-psutil
       - run: python3 -m py_compile ipguard/*.py run.py
+      - run: python3 tests/speed_test.py
       - run: sudo bash tests/linux_helper_test.sh
 
   test-windows:
@@ -28,6 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt
+      - run: python tests/speed_test.py
       - run: python tests/windows_smoke.py
       - run: python tests/ui_smoke.py
       - uses: actions/upload-artifact@v4

@@ -52,6 +52,30 @@ struct IPCard: View {
     }
 }
 
+/// Live download and upload speed of the whole Mac.
+struct SpeedRow: View {
+    @ObservedObject private var meter = SpeedMeter.shared
+    var body: some View {
+        HStack(spacing: 0) {
+            cell("Download", "arrow.down.circle.fill", .blue, meter.speed?.downText)
+            cell("Upload", "arrow.up.circle.fill", .green, meter.speed?.upText)
+        }
+        .help("Everything this Mac downloads and uploads right now, over all networks")
+    }
+
+    private func cell(_ title: String, _ symbol: String, _ color: Color, _ value: String?) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.title2).foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(value ?? "…").font(.callout.bold()).monospacedDigit()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct FrozenBanner: View {
     @EnvironmentObject var g: Guardian
     var body: some View {
@@ -82,6 +106,7 @@ struct FrozenBanner: View {
 
 struct MenuBarLabel: View {
     @ObservedObject var g: Guardian
+    @ObservedObject private var meter = SpeedMeter.shared
     var body: some View {
         let symbol = !g.config.enabled ? "shield.slash"
             : g.config.frozen ? "lock.shield.fill"
@@ -92,6 +117,9 @@ struct MenuBarLabel: View {
                 Text("FROZEN")
             } else if let c = g.current {
                 Text(g.config.showIPInMenuBar ? "\(c.flag) \(c.ip)" : "\(c.flag) \(c.countryCode ?? "")")
+            }
+            if g.config.showSpeedInMenuBar, let s = meter.speed {
+                Text("↓\(NetCounters.padded(s.downText)) ↑\(NetCounters.padded(s.upText))").monospacedDigit()
             }
         }
     }
@@ -109,6 +137,7 @@ struct MenuContent: View {
                 StatusPill()
             }
             IPCard()
+            SpeedRow()
             if g.config.frozen { FrozenBanner() }
 
             Divider()
@@ -212,6 +241,7 @@ struct StatusView: View {
         Form {
             Section {
                 HStack { IPCard(); StatusPill() }
+                SpeedRow()
                 if g.config.frozen { FrozenBanner() }
             }
             Section("Protection") {
@@ -532,6 +562,7 @@ struct SettingsView: View {
                 Stepper("Check every \(Int(g.config.pollInterval)) s", value: $g.config.pollInterval, in: 1...60, step: 1)
                 Toggle("Check IP through the system proxy (turn on if your VPN is a proxy)", isOn: $g.config.useSystemProxy)
                 Toggle("Show full IP in the menu bar", isOn: $g.config.showIPInMenuBar)
+                Toggle("Show download and upload speed in the menu bar", isOn: $g.config.showSpeedInMenuBar)
             }
             Section("System") {
                 Toggle("Start at login", isOn: $login).onChange(of: login) { _, v in LoginItem.set(v) }

@@ -77,6 +77,7 @@ struct Config: Codable {
     var freezeWhenOffline = false
     var useSystemProxy = true
     var showIPInMenuBar = false
+    var showSpeedInMenuBar = false
     var helperPrompted = false
 
     init() {}
@@ -105,6 +106,7 @@ struct Config: Codable {
         freezeWhenOffline = v(.freezeWhenOffline, d.freezeWhenOffline)
         useSystemProxy = v(.useSystemProxy, d.useSystemProxy)
         showIPInMenuBar = v(.showIPInMenuBar, d.showIPInMenuBar)
+        showSpeedInMenuBar = v(.showSpeedInMenuBar, d.showSpeedInMenuBar)
         helperPrompted = v(.helperPrompted, d.helperPrompted)
     }
 }
