@@ -39,6 +39,7 @@ Made to be easy for everyone: one clear sentence says what is happening, the but
 - **Freeze when offline:** freeze if the IP check fails 3 times in a row (the VPN or proxy dropped).
 - **Live connections:** see which app talks to which IP and country, and block it with a right-click.
 - **Download and upload speed:** live, for the whole computer. Can also be shown in the menu bar (macOS) or on the tray icon (Windows).
+- Low idle CPU usage (event-driven blocking on macOS; optimized polling on Windows/Linux).
 - **Activity log**, a manual **panic freeze**, and settings stored in a JSON file.
 
 ## Install

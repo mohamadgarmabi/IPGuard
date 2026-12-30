@@ -22,6 +22,7 @@ final class Guardian: ObservableObject {
 
     private var pollTask: Task<Void, Never>?
     private var enforceTimer: Timer?
+    private var activity: NSObjectProtocol?
     private var resolveTimer: Timer?
     private let pathMonitor = NWPathMonitor()
     private var checking = false
@@ -41,6 +42,7 @@ final class Guardian: ObservableObject {
     func start() {
         if !Demo.isOn { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
         log("IPGuard started")
+        updateActivity()
         if config.frozen { log("Still FROZEN from previous session: \(config.frozenReason)", important: true) }
 
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -57,14 +59,13 @@ final class Guardian: ObservableObject {
         }
         pathMonitor.start(queue: DispatchQueue(label: "ipguard.path"))
 
-        enforceTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.enforce() }
-        }
+        enforce()                         // also starts the scan timer when it is needed
         resolveTimer = Timer.scheduledTimer(withTimeInterval: 900, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.applyFirewall(resolve: true) }
         }
+        resolveTimer?.tolerance = 60
         restartPolling()
-        SpeedMeter.shared.start()
+        SpeedMeter.shared.showsInMenuBar = config.showSpeedInMenuBar
 
         Task.detached {
             let ok = Helper.ping()
@@ -91,6 +92,18 @@ final class Guardian: ObservableObject {
         }
     }
 
+    /// While protection is on, tells macOS not to App Nap us: that would slow the IP check down.
+    /// The Mac and the display can still sleep.
+    private func updateActivity() {
+        if !config.enabled {
+            if let activity { ProcessInfo.processInfo.endActivity(activity) }
+            activity = nil
+        } else if activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                             reason: "IPGuard protection is on")
+        }
+    }
+
     // MARK: IP monitoring
 
     func checkNow() async {
@@ -99,7 +112,7 @@ final class Guardian: ObservableObject {
         defer { checking = false }
 
         guard let r = await Net.fetchPublicIP(useProxy: config.useSystemProxy, startAt: lastEndpoint) else {
-            online = false
+            if online { online = false }   // publish changes only, every assignment redraws the views
             failCount += 1
             if config.enabled, !config.frozen, config.freezeWhenOffline, failCount >= 3, !config.trustedIPs.isEmpty {
                 freeze("IP check failed \(failCount)× (connection/VPN lost)")
@@ -108,7 +121,7 @@ final class Guardian: ObservableObject {
         }
         lastEndpoint = r.endpoint
         failCount = 0
-        online = true
+        if !online { online = true }
         lastCheck = Date()
 
         if current?.ip != r.ip {
@@ -225,10 +238,10 @@ final class Guardian: ObservableObject {
 
     /// Paths (bundles or binaries) that must not run right now.
     func targetPaths() -> [String] {
-        guard config.enabled else { return [] }
+        guard config.hasTargets else { return [] }   // don't walk the running apps for nothing
         var paths = [String]()
         var ids = Set<String>()
-        for r in config.appRules where r.policy == .alwaysBlock || (r.policy == .blockOnChange && config.frozen) {
+        for r in config.appRules where r.blocks(frozen: config.frozen) {
             paths.append(r.path)
             let real = URL(fileURLWithPath: r.path).resolvingSymlinksInPath().path
             if real != r.path { paths.append(real) }
@@ -261,9 +274,10 @@ final class Guardian: ObservableObject {
         var live = Set<pid_t>()
         if !targets.isEmpty {
             let now = Date()
+            let folders = targets.map { $0 + "/" }
             for pid in Proc.allPIDs() where pid != me {
                 guard let p = Proc.path(pid),
-                      targets.contains(where: { p == $0 || p.hasPrefix($0 + "/") }) else { continue }
+                      targets.contains(p) || folders.contains(where: { p.hasPrefix($0) }) else { continue }
                 live.insert(pid)
                 guard let t = tracked[pid] else {
                     kill(pid, SIGSTOP)
@@ -288,7 +302,22 @@ final class Guardian: ObservableObject {
             kill(pid, SIGCONT)
             tracked[pid] = nil
         }
-        stoppedPIDs = tracked.count
+        if stoppedPIDs != tracked.count { stoppedPIDs = tracked.count }
+        updateEnforceTimer()
+    }
+
+    /// The one place that decides whether the 0.5 s scan runs: only while a rule can match a
+    /// process, or a process we stopped still has to be closed or resumed.
+    private func updateEnforceTimer() {
+        guard config.hasTargets || !tracked.isEmpty else {
+            enforceTimer?.invalidate()
+            enforceTimer = nil
+            return
+        }
+        guard enforceTimer == nil else { return }
+        enforceTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.enforce() }
+        }
     }
 
     // MARK: firewall
@@ -344,6 +373,9 @@ final class Guardian: ObservableObject {
         if old.trigger != config.trigger || old.trustedIPs != config.trustedIPs || old.trustedCountries != config.trustedCountries {
             Task { await checkNow() }
         }
+        if old.showSpeedInMenuBar != config.showSpeedInMenuBar { SpeedMeter.shared.showsInMenuBar = config.showSpeedInMenuBar }
+        if old.enabled != config.enabled { updateActivity() }
+        updateEnforceTimer()
     }
 
     // MARK: rules helpers
@@ -379,7 +411,7 @@ final class Guardian: ObservableObject {
     // MARK: misc
 
     var activeBlockedApps: Int {
-        config.appRules.filter { $0.policy == .alwaysBlock || ($0.policy == .blockOnChange && config.frozen) }.count
+        config.appRules.filter { $0.blocks(frozen: config.frozen) }.count
     }
 
     func log(_ s: String, important: Bool = false) {

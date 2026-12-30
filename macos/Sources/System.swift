@@ -12,9 +12,11 @@ enum Proc {
     }
 
     static func path(_ pid: pid_t) -> String? {
-        var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let r = proc_pidpath(pid, &buf, UInt32(buf.count))
-        return r > 0 ? String(cString: buf) : nil
+        // Left uninitialised, so 4 KB are not zeroed for every process on every scan.
+        // (At this size Swift takes the buffer from the heap, not the stack.)
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: 4 * Int(MAXPATHLEN)) { buf in
+            proc_pidpath(pid, buf.baseAddress!, UInt32(buf.count)) > 0 ? String(cString: buf.baseAddress!) : nil
+        }
     }
 
     /// "/Applications/Foo.app/Contents/MacOS/Foo" -> "/Applications/Foo.app" (outermost bundle)

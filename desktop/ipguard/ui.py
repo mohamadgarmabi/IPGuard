@@ -54,6 +54,16 @@ SCALES = {"Normal": 1.0, "Large": 1.15, "Extra large": 1.32}
 HOSTS_NAME = r"C:\Windows\System32\drivers\etc\hosts" if WIN else "/etc/hosts"
 
 
+def put(widget, **kw) -> None:
+    """configure() only the options that changed since the last put(): CustomTkinter redraws the
+    widget on every configure(), even with the same value. Only for widgets set through put() alone."""
+    last = widget.__dict__.setdefault("_put_last", {})
+    changed = {k: v for k, v in kw.items() if k not in last or last[k] != v}
+    if changed:
+        widget.configure(**changed)
+        last.update(changed)
+
+
 def font(size=14, bold=False):
     return ctk.CTkFont(size=size, weight="bold" if bold else "normal")
 
@@ -222,11 +232,11 @@ class App:
                 break
             except Exception as e:
                 self.g.log("UI error: %s" % e)
-        if self.root.state() != "withdrawn":
+        if self.root.state() not in ("withdrawn", "iconic"):  # nobody sees it: skip the redraws
             st = self.g.status_text()
             words = {"PROTECTED": "●  Protected", "FROZEN": "❚❚  Apps paused", "OFFLINE": "●  No connection",
                      "DISABLED": "●  Protection off"}[st]
-            self.side_status.configure(text=words, fg_color=STATUS_HEX[st])
+            put(self.side_status, text=words, fg_color=STATUS_HEX[st])
             if getattr(self, "_side_st", None) != st:
                 self._side_st = st
                 self.side_icon.configure(image=ctk.CTkImage(shield_image(st, 96), size=(34, 34)))
@@ -617,6 +627,7 @@ class HomePage(Page):
         self.recent.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         self._recent_sig = None
         self._state = None
+        self._setup_shown = False  # the setup card is built but not packed
 
     def refresh(self) -> None:
         g, c, cur = self.g, self.g.config, self.g.current
@@ -636,8 +647,8 @@ class HomePage(Page):
             sub = ("Your connection is being watched. If it changes, your chosen apps are paused at once."
                    if cur and cur.ip in c.trustedIPs else
                    "Checking your connection…")
-        self.title.configure(text=title, text_color=STATUS_HEX[st] if st != "PROTECTED" else TEXT)
-        self.sub.configure(text=sub)
+        put(self.title, text=title, text_color=STATUS_HEX[st] if st != "PROTECTED" else TEXT)
+        put(self.sub, text=sub)
 
         state = (st, bool(cur and cur.ip in c.trustedIPs), g.helper_ok)
         if state != self._state:
@@ -663,41 +674,45 @@ class HomePage(Page):
                 soft_button(self.actions, "Check again", g.request_check, height=48).pack(side="left", padx=10)
 
         if cur:
-            self.tiles["place"][0].configure(text=cur.city or cur.country or cur.countryCode or "Unknown")
-            self.tiles["place"][1].configure(text="\n".join(x for x in (cur.country if cur.city else "", cur.isp) if x))
+            put(self.tiles["place"][0], text=cur.city or cur.country or cur.countryCode or "Unknown")
+            put(self.tiles["place"][1], text="\n".join(x for x in (cur.country if cur.city else "", cur.isp) if x))
         else:
-            self.tiles["place"][0].configure(text="Checking…")
-            self.tiles["place"][1].configure(text="")
-        self.tiles["ip"][0].configure(text=cur.ip if cur else "…")
+            put(self.tiles["place"][0], text="Checking…")
+            put(self.tiles["place"][1], text="")
+        put(self.tiles["ip"][0], text=cur.ip if cur else "…")
         trusted = bool(cur and cur.ip in c.trustedIPs)
-        self.tiles["ip"][1].configure(text=("✓ A safe place" if trusted else "⚠ Not one of your safe places")
-                                      + ("\nChecked at %s" % hms(g.last_check) if g.last_check else ""),
-                                      text_color=GREEN if trusted else ORANGE)
+        put(self.tiles["ip"][1], text=("✓ A safe place" if trusted else "⚠ Not one of your safe places")
+            + ("\nChecked at %s" % hms(g.last_check) if g.last_check else ""),
+            text_color=GREEN if trusted else ORANGE)
         watched = sum(1 for r in c.appRules if r.policy in ("blockOnChange", "alwaysBlock"))
-        self.tiles["apps"][0].configure(text="%d app%s" % (watched, "" if watched == 1 else "s"))
-        self.tiles["apps"][1].configure(text=("%d paused right now" % g.stopped_pids) if g.stopped_pids else
-                                        ("%d closed so far" % g.killed_total) if g.killed_total else
-                                        "Choose them in “Apps”")
+        put(self.tiles["apps"][0], text="%d app%s" % (watched, "" if watched == 1 else "s"))
+        put(self.tiles["apps"][1], text=("%d paused right now" % g.stopped_pids) if g.stopped_pids else
+            ("%d closed so far" % g.killed_total) if g.killed_total else "Choose them in “Apps”")
         sites = sum(1 for r in c.domainRules if r.policy != "allow")
-        self.tiles["fw"][0].configure(text=("Ready" if g.helper_ok else "Needs setup"),
-                                      text_color=GREEN if g.helper_ok else ORANGE)
-        self.tiles["fw"][1].configure(text="%d website%s on the list" % (sites, "" if sites == 1 else "s"))
+        put(self.tiles["fw"][0], text=("Ready" if g.helper_ok else "Needs setup"),
+            text_color=GREEN if g.helper_ok else ORANGE)
+        put(self.tiles["fw"][1], text="%d website%s on the list" % (sites, "" if sites == 1 else "s"))
 
         speed = g.speed.speed
-        self.speed["down"].configure(text=format_speed(speed.down) if speed else "…")
-        self.speed["up"].configure(text=format_speed(speed.up) if speed else "…")
+        put(self.speed["down"], text=format_speed(speed.down) if speed else "…")
+        put(self.speed["up"], text=format_speed(speed.up) if speed else "…")
 
         if g.helper_ok:
-            self.setup.pack_forget()
+            if self._setup_shown:
+                self.setup.pack_forget()
+                self._setup_shown = False
         else:
-            self.setup_text.configure(text=(
+            put(self.setup_text, text=(
                 "To block websites, IPGuard needs administrator rights. Close it and open it again with "
                 "“Run as administrator”." if WIN else
                 "One-time setup: to block websites, IPGuard needs your password once."))
-            self.setup_btn.configure(state="disabled" if WIN else "normal")
-            self.setup.pack(fill="x", pady=(0, 16), before=self.setup_anchor)
-        self.enabled.set(c.enabled)
-        self.enabled_hint.configure(text="On — watching your connection" if c.enabled else "Off")
+            put(self.setup_btn, state="disabled" if WIN else "normal")
+            if not self._setup_shown:
+                self.setup.pack(fill="x", pady=(0, 16), before=self.setup_anchor)
+                self._setup_shown = True
+        if self.enabled.get() != c.enabled:
+            self.enabled.set(c.enabled)
+        put(self.enabled_hint, text="On — watching your connection" if c.enabled else "Off")
 
         ev = list(g.events)[:5]
         sig = (len(g.events), id(ev[0]) if ev else None)
@@ -939,8 +954,8 @@ class ConnectionsPage(Page):
             rows.append((c, place, owner))
         total = len(rows)
         rows = rows[:self.LIMIT]
-        self.count.configure(text="%d connection%s%s" % (total, "" if total == 1 else "s",
-                                                         " (showing %d)" % len(rows) if total > len(rows) else ""))
+        put(self.count, text="%d connection%s%s" % (total, "" if total == 1 else "s",
+                                                    " (showing %d)" % len(rows) if total > len(rows) else ""))
         sig = tuple((c.key, place, owner) for c, place, owner in rows)
 
         def build(box):
@@ -1201,16 +1216,16 @@ class SettingsPage(Page):
         for k, v in self.vars.items():
             if v.get() != getattr(c, k):
                 v.set(getattr(c, k))
-        self.vpn_sw.configure(state="normal" if c.lockdownOnFreeze else "disabled")
+        put(self.vpn_sw, state="normal" if c.lockdownOnFreeze else "disabled")
         ok = self.g.helper_ok
         if WIN:
-            self.helper.configure(text="✓ Running as administrator" if ok else "⚠ Not running as administrator",
-                                  text_color=GREEN if ok else ORANGE)
+            put(self.helper, text="✓ Running as administrator" if ok else "⚠ Not running as administrator",
+                text_color=GREEN if ok else ORANGE)
         else:
-            self.helper.configure(text="✓ Website blocking is set up" if ok else "⚠ Website blocking needs a one-time setup",
-                                  text_color=GREEN if ok else ORANGE)
-            self.helper_btn.configure(text="Set up again" if ok else "Set up")
-        self.fw.configure(text="Firewall: " + self.g.firewall_status)
+            put(self.helper, text="✓ Website blocking is set up" if ok else "⚠ Website blocking needs a one-time setup",
+                text_color=GREEN if ok else ORANGE)
+            put(self.helper_btn, text="Set up again" if ok else "Set up")
+        put(self.fw, text="Firewall: " + self.g.firewall_status)
 
 
 class HistoryPage(Page):

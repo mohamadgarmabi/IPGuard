@@ -54,6 +54,8 @@ class Guardian:
         self._geo_pool = ThreadPoolExecutor(max_workers=4)
         self._tracked: Dict[int, Tuple[float, Optional[float]]] = {}
         self._catalog: Set[str] = set()
+        self._enforce_wake = threading.Event()  # set on every config change and on stop()
+        self._scanning = False                  # the last enforce() pass asked for more scans
 
     # ------------------------------------------------------------ lifecycle
 
@@ -62,13 +64,14 @@ class Guardian:
         if self.config.frozen:
             self.log("Apps are still paused from last time: %s" % self.config.frozenReason, True)
         for target in (self._poll_loop, self._enforce_loop, self._netwatch_loop, self._resolve_loop,
-                       self._firewall_loop, self._catalog_loop, self._speed_loop):
+                       self._firewall_loop, self._catalog_loop):
             threading.Thread(target=target, daemon=True).start()
         threading.Thread(target=self._initial_helper_check, daemon=True).start()
 
     def stop(self) -> None:
         self._stop.set()
         self._wake_poll.set()
+        self._enforce_wake.set()
         with self._fw_cv:
             self._fw_cv.notify_all()
         # Resume anything we suspended so nothing stays stuck after quitting.
@@ -100,6 +103,7 @@ class Guardian:
         self._config_changed(old, new)
 
     def _config_changed(self, old: Config, new: Config) -> None:
+        self._enforce_wake.set()  # rules, freeze, enabled...: look at the processes at once
         sig = lambda c: [(r.id, r.host, r.policy) for r in c.domainRules]
         fw_changed = (sig(old) != sig(new) or old.frozen != new.frozen or old.enabled != new.enabled
                       or old.lockdownOnFreeze != new.lockdownOnFreeze
@@ -202,17 +206,14 @@ class Guardian:
                     self.current = merged
         self._geo_pool.submit(job)
 
-    def _speed_loop(self) -> None:
-        while not self._stop.is_set():
+    def _netwatch_loop(self) -> None:
+        # One wake-up per second does both jobs: spot a network change and sample the speed.
+        last = None
+        while not self._stop.wait(1.0):
             try:
                 self.speed.sample()
             except Exception:  # adapter list changed while reading: try again next second
                 pass
-            self._stop.wait(1.0)
-
-    def _netwatch_loop(self) -> None:
-        last = None
-        while not self._stop.wait(1.0):
             try:
                 addrs = psutil.net_if_addrs()
                 stats = psutil.net_if_stats()
@@ -294,33 +295,45 @@ class Guardian:
         if cfg.frozen and cfg.whitelistMode:
             allowed = {procs.norm(r.path) for r in cfg.appRules if r.policy == "allow"}
             me = {procs.norm(sys.executable)}
-            for exe in procs.regular_app_pids(self._catalog).values():
+            for exe in procs.regular_app_pids(self._catalog, fresh=True).values():
                 n = procs.norm(exe)
                 if n not in allowed and n not in me:
                     paths.add(n)
         return sorted(paths)
 
     def _enforce_loop(self) -> None:
-        while not self._stop.wait(0.5):
+        # Scan every 0.5 s while there is something to enforce or to resume; otherwise sleep until
+        # a config change (every one goes through update()) wakes us. The event is cleared *before*
+        # enforce() reads the config, so a change made at any moment is either seen by that pass or
+        # sets the event again: no wake-up is lost. The long timeout is only a safety net.
+        while not self._stop.is_set():
+            self._enforce_wake.clear()
+            if self._stop.is_set():  # stop() may have fired between the check above and the clear
+                break
+            busy = True
             try:
-                self.enforce()
+                busy = self.enforce()
             except Exception as e:  # never let the loop die
                 self.log("enforce error: %s" % e)
+            self._enforce_wake.wait(0.5 if busy else 30.0)
 
-    def enforce(self) -> None:
+    def enforce(self) -> bool:
+        """One pass. Returns True while the loop must keep scanning (targets, suspended processes
+        to resume, or whitelist mode, whose targets are whatever apps are running)."""
         with self.lock:
+            if not self._scanning:
+                # Start from a clean pid table after an idle gap.
+                procs.reset_process_cache()
             targets = self.target_paths()
             me = os.getpid()
             live: Set[int] = set()
             cfg = self.config
             if targets:
                 now = time.time()
-                for p in procs.all_processes():
-                    pid = p.pid
-                    if pid == me:
-                        continue
-                    exe = procs.exe_of(p)
-                    if not exe or not procs.matches(exe, targets):
+                prefixes = procs.target_prefixes(targets)
+                memo: Dict[str, str] = {}  # normalised exes, for this pass only
+                for pid, exe in procs.live_exes():
+                    if pid == me or not procs.matches(exe, targets, prefixes, memo) or procs.is_zombie(pid):
                         continue
                     live.add(pid)
                     t = self._tracked.get(pid)
@@ -346,6 +359,8 @@ class Guardian:
                 procs.resume(pid)
                 del self._tracked[pid]
             self.stopped_pids = len(self._tracked)
+            self._scanning = bool(targets or self._tracked or (cfg.enabled and cfg.frozen and cfg.whitelistMode))
+            return self._scanning
 
     # ------------------------------------------------------------ firewall
 

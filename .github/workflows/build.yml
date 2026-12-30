@@ -19,6 +19,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables python3-psutil
       - run: python3 -m py_compile ipguard/*.py run.py
       - run: python3 tests/speed_test.py
+      - run: python3 tests/enforce_test.py
       - run: sudo bash tests/linux_helper_test.sh
 
   test-windows:
