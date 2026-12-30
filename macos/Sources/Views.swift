@@ -1,8 +1,56 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
 // MARK: - Shared pieces
+
+/// Reports whether the window holding a view is really on screen: not closed, minimised, hidden
+/// or fully covered. onAppear/onDisappear don't tell, a closed window keeps its views.
+struct ScreenPresence: NSViewRepresentable {
+    let changed: (Bool) -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe(changed) }
+    func updateNSView(_ view: Probe, context: Context) { view.changed = changed }
+    static func dismantleNSView(_ view: Probe, coordinator: ()) { view.report(false) }
+
+    final class Probe: NSView {
+        var changed: (Bool) -> Void
+        private var observer: NSObjectProtocol?
+        private var onScreen = false
+
+        init(_ changed: @escaping (Bool) -> Void) {
+            self.changed = changed
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = window.map {
+                NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                                       object: $0, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.check() }
+                }
+            }
+            check()
+        }
+
+        private func check() { report(window?.occlusionState.contains(.visible) == true) }
+
+        func report(_ value: Bool) {
+            guard value != onScreen else { return }
+            onScreen = value
+            DispatchQueue.main.async { [changed] in changed(value) }   // not during a view update
+        }
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
+    }
+}
 
 struct StatusPill: View {
     @EnvironmentObject var g: Guardian
@@ -55,12 +103,14 @@ struct IPCard: View {
 /// Live download and upload speed of the whole Mac.
 struct SpeedRow: View {
     @ObservedObject private var meter = SpeedMeter.shared
+    @State private var id = UUID()
     var body: some View {
         HStack(spacing: 0) {
             cell("Download", "arrow.down.circle.fill", .blue, meter.speed?.downText)
             cell("Upload", "arrow.up.circle.fill", .green, meter.speed?.upText)
         }
         .help("Everything this Mac downloads and uploads right now, over all networks")
+        .background(ScreenPresence { SpeedMeter.shared.setViewer(id, onScreen: $0) })
     }
 
     private func cell(_ title: String, _ symbol: String, _ color: Color, _ value: String?) -> some View {
@@ -83,12 +133,14 @@ struct FrozenBanner: View {
             Label("Frozen", systemImage: "lock.shield.fill").font(.headline).foregroundStyle(.red)
             Text(g.config.frozenReason).font(.callout)
             if let at = g.config.frozenAt {
-                TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+                let dates = g.config.countdownDates(from: at)
+                TimelineView(.explicit(dates)) { ctx in
                     let left = g.config.killDelay - ctx.date.timeIntervalSince(at)
                     Text(left > 0 ? "Closing blocked apps in \(String(format: "%.1f", left))s…"
                                   : "Blocked apps closed and kept closed. \(g.config.lockdownOnFreeze ? "Lockdown active." : "")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                .id(dates.last)   // a new delay or freeze needs a new schedule
             }
             HStack {
                 Button("Trust new IP & unfreeze") { g.unfreeze(trustCurrent: true) }
@@ -104,23 +156,27 @@ struct FrozenBanner: View {
 
 // MARK: - Menu bar
 
+/// What the menu bar item shows, published only when it differs from what is there.
+@MainActor
+final class MenuBarModel: ObservableObject {
+    @Published private(set) var state = MenuBarState(config: Config(), online: false, current: nil, speed: nil)
+
+    init() {
+        let g = Guardian.shared
+        Publishers.CombineLatest4(g.$config, g.$online, g.$current, SpeedMeter.shared.$speed)
+            .map { MenuBarState(config: $0, online: $1, current: $2, speed: $3) }
+            .removeDuplicates()
+            .assign(to: &$state)
+    }
+}
+
 struct MenuBarLabel: View {
-    @ObservedObject var g: Guardian
-    @ObservedObject private var meter = SpeedMeter.shared
+    @ObservedObject var model: MenuBarModel
     var body: some View {
-        let symbol = !g.config.enabled ? "shield.slash"
-            : g.config.frozen ? "lock.shield.fill"
-            : !g.online ? "exclamationmark.shield" : "checkmark.shield"
         HStack(spacing: 3) {
-            Image(systemName: symbol)
-            if g.config.frozen {
-                Text("FROZEN")
-            } else if let c = g.current {
-                Text(g.config.showIPInMenuBar ? "\(c.flag) \(c.ip)" : "\(c.flag) \(c.countryCode ?? "")")
-            }
-            if g.config.showSpeedInMenuBar, let s = meter.speed {
-                Text("↓\(NetCounters.padded(s.downText)) ↑\(NetCounters.padded(s.upText))").monospacedDigit()
-            }
+            Image(systemName: model.state.symbol)
+            if let text = model.state.text { Text(text) }
+            if let speed = model.state.speed { Text(speed).monospacedDigit() }
         }
     }
 }
@@ -403,7 +459,7 @@ struct ConnectionsView: View {
     @State private var auto = true
     @State private var query = ""
     @State private var loading = false
-    private let timer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
+    @State private var onScreen = false
 
     var shown: [Connection] {
         conns.filter { c in
@@ -460,7 +516,14 @@ struct ConnectionsView: View {
         }
         .navigationTitle("Live connections (\(conns.count))")
         .onAppear(perform: refresh)
-        .onReceive(timer) { _ in if auto { refresh() } }
+        .background(ScreenPresence { onScreen = $0 })
+        .task(id: onScreen && auto) {          // lsof only while the list can be seen
+            guard onScreen && auto else { return }
+            while !Task.isCancelled {
+                refresh()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
     }
 
     func refresh() {

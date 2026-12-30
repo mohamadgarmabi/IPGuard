@@ -21,18 +21,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct IPGuardApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @StateObject private var g = Guardian.shared
+    // The app itself must not observe Guardian: every change would redraw the menu bar item.
+    @StateObject private var menuBar = MenuBarModel()
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent().environmentObject(g)
+            MenuContent().environmentObject(Guardian.shared)
         } label: {
-            MenuBarLabel(g: g)
+            MenuBarLabel(model: menuBar)
         }
         .menuBarExtraStyle(.window)
 
         Window("IPGuard", id: "main") {
-            Dashboard().environmentObject(g)
+            Dashboard().environmentObject(Guardian.shared)
         }
         .defaultSize(width: 980, height: 640)
         .defaultLaunchBehavior(.suppressed)

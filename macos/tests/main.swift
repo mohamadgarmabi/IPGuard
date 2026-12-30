@@ -1,4 +1,4 @@
-// Unit tests for trusted IPs, ranges and countries (no network needed): bash tests/run.sh
+// Unit tests for trusted IPs, ranges, countries and the idle-work decisions (no network needed): bash tests/run.sh
 import Foundation
 
 var failures = 0
@@ -34,6 +34,101 @@ for raw in ["", "ZZ", "EU", "united", "xyzzy"] {
     check(Country.match(raw) == nil, "country \(raw) must be rejected, got \(Country.match(raw)?.name ?? "")")
 }
 check(Country.search("united").count > 1, "search lists all matches")
+
+// Is there anything to scan the process table for?
+func config(_ policies: [AppPolicy], frozen: Bool = false, enabled: Bool = true, whitelist: Bool = false) -> Config {
+    var c = Config()
+    c.appRules = policies.enumerated().map { AppRule(path: "/x/\($0.offset).app", name: "x", policy: $0.element) }
+    c.frozen = frozen; c.enabled = enabled; c.whitelistMode = whitelist
+    return c
+}
+for (cfg, expected, what) in [
+    (config([]), false, "no rules"),
+    (config([.blockOnChange, .allow, .neutral]), false, "block-on-change rules while not frozen"),
+    (config([.blockOnChange], frozen: true), true, "block-on-change rule while frozen"),
+    (config([.alwaysBlock]), true, "always-block rule"),
+    (config([.alwaysBlock], enabled: false), false, "disabled"),
+    (config([.blockOnChange], frozen: true, enabled: false), false, "disabled and frozen"),
+    (config([], whitelist: true), false, "whitelist mode while not frozen"),
+    (config([], frozen: true, whitelist: true), true, "whitelist mode while frozen"),
+    (config([.allow, .neutral], frozen: true), false, "frozen, nothing to block"),
+] {
+    check(cfg.hasTargets == expected, "hasTargets must be \(expected): \(what)")
+}
+
+// The menu bar item changes only when something it shows changes.
+let ip = IPInfo(ip: "1.2.3.4", countryCode: "DE")
+var place = ip
+place.city = "Berlin"; place.isp = "x"
+let speed = SpeedMeter.Speed(down: 2_000, up: 1_000)
+func bar(_ c: Config = Config(), online: Bool = true, current: IPInfo? = ip, speed s: SpeedMeter.Speed? = speed) -> MenuBarState {
+    MenuBarState(config: c, online: online, current: current, speed: s)
+}
+check(bar() == bar(current: place), "place details are not shown in the menu bar")
+check(bar() == bar(speed: nil), "speed is ignored while it is not shown")
+check(bar(config([.alwaysBlock])) == bar(), "rules are not shown in the menu bar")
+check(bar().symbol == "checkmark.shield" && bar().text == "🇩🇪 DE" && bar().speed == nil, "normal state")
+check(bar(online: false).symbol == "exclamationmark.shield", "offline symbol")
+check(bar(current: nil).text == nil, "no text before the first answer")
+check(bar(config([], frozen: true), online: false).symbol == "lock.shield.fill" && bar(config([], frozen: true)).text == "FROZEN", "frozen")
+check(bar(config([], enabled: false)).symbol == "shield.slash", "disabled symbol")
+var shown = Config()
+shown.showIPInMenuBar = true
+check(bar(shown).text == "🇩🇪 1.2.3.4", "full IP")
+shown.showSpeedInMenuBar = true
+check(bar(shown).speed?.contains("2 KB/s") == true, "speed text")
+check(bar(shown) == bar(shown, speed: SpeedMeter.Speed(down: 2_100, up: 1_100)), "same speed text, same state")
+check(bar(shown) != bar(shown, speed: SpeedMeter.Speed(down: 9_000, up: 1_000)), "new speed text")
+check(bar(shown, speed: nil).speed == nil, "no speed before two samples")
+
+// The countdown stops redrawing once the apps are closed.
+let start = Date(timeIntervalSinceReferenceDate: 800_000_000.123)
+for delay in [0.0, 1, 3, 60] {
+    var c = Config()
+    c.killDelay = delay
+    let dates = c.countdownDates(from: start)
+    check(dates == dates.sorted() && dates.count == Int(delay * 4) + 2, "countdown of \(delay) s: \(dates.count) dates")
+    // The last date is never shown, so the one before it must already be past the deadline.
+    check(delay - dates[dates.count - 2].timeIntervalSince(start) < 0, "countdown of \(delay) s ends on the closed text")
+}
+
+// A hand-edited delay must not exhaust memory or crash.
+for (delay, last) in [(1e9, 3601.0), (Double.greatestFiniteMagnitude, 3601), (.infinity, 3601), (3600, 3601),
+                      (-5, 1), (-.infinity, 1), (.nan, 1)] {
+    var c = Config()
+    c.killDelay = delay
+    let dates = c.countdownDates(from: start)
+    check(dates.count <= 3600 * 4 + 2 && abs(dates.last!.timeIntervalSince(start) - last) < 0.001,
+          "countdown of \(delay) s is bounded: \(dates.count) dates")
+}
+
+// Speed is sampled only while it is shown, and never measured across a pause.
+MainActor.assumeIsolated {
+    let meter = SpeedMeter()
+    let t0 = ContinuousClock.now
+    func bytes(_ n: UInt64) -> [String: NetCounters.Bytes] { ["en0": .init(received: n, sent: n)] }
+    let a = UUID(), b = UUID()
+    check(!meter.isSampling, "idle at start")
+    meter.setViewer(a, onScreen: true); meter.setViewer(b, onScreen: true)
+    meter.setViewer(a, onScreen: false)
+    check(meter.isSampling, "one view still shows the speed")
+    meter.setViewer(b, onScreen: false); meter.setViewer(b, onScreen: false)
+    check(!meter.isSampling && meter.speed == nil, "stops when nothing shows the speed")
+    meter.showsInMenuBar = true
+    meter.setViewer(a, onScreen: true); meter.setViewer(a, onScreen: false)
+    check(meter.isSampling, "menu bar speed keeps sampling")
+    meter.showsInMenuBar = false
+    check(!meter.isSampling, "stops when the menu bar speed is turned off")
+    meter.add(bytes(0), at: t0)
+    meter.add(bytes(5_000), at: t0 + .seconds(1))
+    check(meter.speed?.down == 5_000, "speed from two samples")
+    meter.setViewer(a, onScreen: false)
+    check(meter.speed == nil, "no stale value after a pause")
+    meter.add(bytes(9_000_000_000), at: t0 + .seconds(5))
+    check(meter.speed == nil, "first sample after a pause is only a baseline")
+    meter.add(bytes(9_000_001_000), at: t0 + .seconds(6))
+    check(meter.speed?.down == 1_000, "no spike after a pause")
+}
 
 print(failures == 0 ? "OK (\(Country.all.count) countries)" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

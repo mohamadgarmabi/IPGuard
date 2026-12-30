@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 import psutil
 
@@ -27,6 +27,10 @@ PROTECTED_NAMES = {
     "nautilus-desktop", "systemd", "dbus-daemon", "pipewire", "pulseaudio", "wireplumber", "gdm", "sddm",
     "lightdm", "gnome-keyring-daemon", "ibus-daemon", "fcitx5", "polkit-gnome-authentication-agent-1",
 }
+
+
+LINUX = sys.platform.startswith("linux")
+PROC = "/proc"
 
 
 def norm(path: str) -> str:
@@ -54,25 +58,87 @@ class Connection:
 
 # ---------------------------------------------------------------- processes
 
-def all_processes():
-    """Live processes (zombies are already dead and only wait for their parent)."""
-    for p in psutil.process_iter(["pid", "name", "exe", "status"]):
-        if p.info.get("status") != psutil.STATUS_ZOMBIE:
-            yield p
+# Enforcement never uses psutil.process_iter(): its table is shared between threads and remembers
+# each process's exe, so an exec() (a launcher script starting the blocked app) would go unseen.
+_own: Dict[int, psutil.Process] = {}  # pid -> Process, non-Linux only; use with Guardian.lock held
 
 
-def exe_of(p: psutil.Process) -> Optional[str]:
+def reset_process_cache() -> None:
+    _own.clear()
+
+
+def _linux_exe(pid: int) -> Optional[str]:
+    """Where the program of this pid is right now, read fresh (like psutil, minus its caching)."""
     try:
-        return p.info.get("exe") if hasattr(p, "info") else p.exe()
-    except (psutil.Error, OSError):
+        exe = os.readlink("%s/%d/exe" % (PROC, pid))
+    except PermissionError:  # not ours / not dumpable: psutil can still guess it from the command line
+        try:
+            return psutil.Process(pid).exe() or None
+        except psutil.Error:
+            return None
+    except OSError:  # gone, a kernel thread or a zombie
         return None
+    if exe.endswith(" (deleted)") and not os.path.exists(exe):
+        exe = exe[:-10]
+    return exe or None
 
 
-def matches(exe: str, targets: List[str]) -> bool:
-    """exe equals a target, or lives inside a target folder (e.g. an app's install dir)."""
-    e = norm(exe)
-    for t in targets:
-        if e == t or e.startswith(t.rstrip(os.sep) + os.sep):
+def live_exes() -> Iterator[Tuple[int, str]]:
+    """(pid, exe) of every process, with the exe as it is at this moment."""
+    if LINUX:
+        for name in os.listdir(PROC):
+            if name.isdigit():
+                exe = _linux_exe(int(name))
+                if exe:
+                    yield int(name), exe
+        return
+    # Windows has no exec(); the table only saves re-reading the start time of every process.
+    pids = psutil.pids()
+    for pid in set(_own).difference(pids):
+        del _own[pid]
+    for pid in pids:
+        p = _own.get(pid)
+        try:
+            if p is None or not p.is_running():  # a reused pid gets a new Process
+                p = _own[pid] = psutil.Process(pid)
+            exe = p.exe()
+        except psutil.NoSuchProcess:  # includes zombies
+            _own.pop(pid, None)
+            continue
+        except psutil.Error:
+            continue
+        if exe:
+            yield pid, exe
+
+
+def is_zombie(pid: int) -> bool:
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+    except psutil.Error:
+        return False
+
+
+def target_prefixes(targets: List[str]) -> List[str]:
+    return [t.rstrip(os.sep) + os.sep for t in targets]
+
+
+def matches(exe: str, targets: List[str], prefixes: Optional[List[str]] = None,
+            memo: Optional[Dict[str, str]] = None) -> bool:
+    """exe equals a target, or lives inside a target folder (e.g. an app's install dir).
+    prefixes: target_prefixes(targets). memo: exe -> norm(exe), kept for one scan only (many processes
+    share an exe, but a symlink may change between scans). exe is always resolved on this side: the
+    kernel resolves it in the process's own mount namespace, targets in ours (/snap -> /var/lib/snapd/snap)."""
+    e = memo.get(exe) if memo is not None else None
+    if e is None:
+        e = norm(exe)
+        if memo is not None:
+            memo[exe] = e
+    if prefixes is None:
+        prefixes = target_prefixes(targets)
+    for t, pre in zip(targets, prefixes):
+        if e == t or e.startswith(pre):
             return True
     return False
 
@@ -134,8 +200,20 @@ def _windowed_pids_windows() -> Set[int]:
     return pids
 
 
-def regular_app_pids(catalog_paths: Set[str]) -> Dict[int, str]:
-    """pid -> exe for processes that count as 'apps' (have a window / are an installed app)."""
+def _fresh_processes(attrs):
+    """New Process objects every call (they remember their exe), private to the caller."""
+    for pid in psutil.pids():
+        try:
+            p = psutil.Process(pid)
+            p.info = p.as_dict(attrs=attrs)
+        except psutil.Error:
+            continue
+        yield p
+
+
+def regular_app_pids(catalog_paths: Set[str], fresh: bool = False) -> Dict[int, str]:
+    """pid -> exe for processes that count as 'apps' (have a window / are an installed app).
+    fresh: read every exe anew (enforcement); otherwise psutil's shared, cached table is used."""
     me = os.getpid()
     out: Dict[int, str] = {}
     if WIN:
@@ -152,7 +230,8 @@ def regular_app_pids(catalog_paths: Set[str]) -> Dict[int, str]:
                 continue
         return out
     uid = os.getuid()
-    for p in psutil.process_iter(["pid", "name", "exe", "uids"]):
+    attrs = ["pid", "name", "exe", "uids"]
+    for p in (_fresh_processes(attrs) if fresh else psutil.process_iter(attrs)):
         try:
             if p.info["pid"] == me or not p.info["exe"] or p.info["uids"].real != uid:
                 continue
@@ -160,7 +239,7 @@ def regular_app_pids(catalog_paths: Set[str]) -> Dict[int, str]:
                 continue
             if norm(p.info["exe"]) in catalog_paths:
                 out[p.info["pid"]] = p.info["exe"]
-        except (psutil.Error, AttributeError, TypeError):
+        except (psutil.Error, AttributeError, TypeError, KeyError):  # KeyError: info replaced by another thread
             continue
     return out
 

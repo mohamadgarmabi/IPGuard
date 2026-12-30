@@ -3,6 +3,7 @@ import Foundation
 
 /// Live download/upload speed of this Mac, in bytes per second.
 /// Kept out of `Guardian` so a new sample every second only redraws the views that show it.
+/// Samples only while something shows the speed: the menu bar item or a view that is on screen.
 @MainActor
 final class SpeedMeter: ObservableObject {
     static let shared = SpeedMeter()
@@ -14,25 +15,49 @@ final class SpeedMeter: ObservableObject {
         var upText: String { NetCounters.format(up) }
     }
 
-    /// nil until two samples exist (first second, or just after waking up).
+    /// nil until two samples exist (just after sampling starts, or after waking up).
     @Published private(set) var speed: Speed?
 
+    var showsInMenuBar = false { didSet { startOrStop() } }
+    var isSampling: Bool { timer != nil }
+
+    private var viewers = Set<UUID>()
     private var timer: Timer?
     private var last: (at: ContinuousClock.Instant, counters: [String: NetCounters.Bytes])?
 
-    func start() {
+    /// A view that shows the speed came on screen or left it.
+    func setViewer(_ id: UUID, onScreen: Bool) {
+        if onScreen { viewers.insert(id) } else { viewers.remove(id) }
+        startOrStop()
+    }
+
+    private func startOrStop() {
+        guard showsInMenuBar || !viewers.isEmpty else {
+            timer?.invalidate()
+            timer = nil
+            last = nil                          // never measure across a pause
+            if speed != nil { speed = nil }
+            return
+        }
         guard timer == nil else { return }
-        sample()
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sample() }
         }
+        t.tolerance = 0.1
         RunLoop.main.add(t, forMode: .common)   // keep updating while a menu is open
         timer = t
+        sample()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in   // first value soon
+            MainActor.assumeIsolated { if self?.timer != nil { self?.sample() } }
+        }
     }
 
     private func sample() {
-        let now = ContinuousClock.now
         guard let counters = NetCounters.read() else { return }
+        add(counters, at: .now)
+    }
+
+    func add(_ counters: [String: NetCounters.Bytes], at now: ContinuousClock.Instant) {
         defer { last = (now, counters) }
         guard let last else { return }
         let dt = (now - last.at) / .seconds(1)

@@ -42,6 +42,9 @@ struct AppRule: Codable, Identifiable, Hashable {
     var bundleID: String?
     var policy: AppPolicy
     var id: String { path }
+
+    /// True when this app must not run right now.
+    func blocks(frozen: Bool) -> Bool { policy == .alwaysBlock || (policy == .blockOnChange && frozen) }
 }
 
 struct DomainRule: Codable, Identifiable, Hashable {
@@ -82,6 +85,20 @@ struct Config: Codable {
 
     init() {}
 
+    /// True while some process could have to be stopped. When false there is nothing to scan for.
+    var hasTargets: Bool {
+        enabled && ((frozen && whitelistMode) || appRules.contains { $0.blocks(frozen: frozen) })
+    }
+
+    /// When the "Closing blocked apps in …" countdown has to redraw: every 0.25 s until just
+    /// after the apps are closed, then never again. The very last date only exists because
+    /// TimelineView does not move on to the final entry of an explicit schedule.
+    /// Capped at an hour: the UI stops at 60 s, but a hand-edited config can hold any number.
+    func countdownDates(from start: Date) -> [Date] {
+        let end = killDelay > 0 ? min(killDelay, 3600) : 0   // NaN and negative become 0
+        return (Array(stride(from: 0, to: end, by: 0.25)) + [end + 0.1, end + 1]).map { start.addingTimeInterval($0) }
+    }
+
     /// True when the IP is one of the trusted IPs or inside a trusted range.
     func trusts(ip: String) -> Bool {
         trustedIPs.contains { $0 == ip || IPRange($0)?.contains(ip) == true }
@@ -113,6 +130,25 @@ struct Config: Codable {
         showIPInMenuBar = v(.showIPInMenuBar, d.showIPInMenuBar)
         showSpeedInMenuBar = v(.showSpeedInMenuBar, d.showSpeedInMenuBar)
         helperPrompted = v(.helperPrompted, d.helperPrompted)
+    }
+}
+
+/// Everything the menu bar item shows. The item is redrawn only when this value changes.
+struct MenuBarState: Equatable {
+    var symbol: String
+    var text: String?
+    var speed: String?
+
+    init(config: Config, online: Bool, current: IPInfo?, speed: SpeedMeter.Speed?) {
+        symbol = !config.enabled ? "shield.slash"
+            : config.frozen ? "lock.shield.fill"
+            : !online ? "exclamationmark.shield" : "checkmark.shield"
+        text = config.frozen ? "FROZEN" : current.map {
+            config.showIPInMenuBar ? "\($0.flag) \($0.ip)" : "\($0.flag) \($0.countryCode ?? "")"
+        }
+        self.speed = !config.showSpeedInMenuBar ? nil : speed.map {
+            "↓\(NetCounters.padded($0.downText)) ↑\(NetCounters.padded($0.upText))"
+        }
     }
 }
 
